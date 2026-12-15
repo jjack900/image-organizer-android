@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val buildNumber = (findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.example.imageorganizer"
     compileSdk = 35
@@ -12,8 +14,8 @@ android {
         applicationId = "com.example.imageorganizer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-standard"
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber-standard"
     }
 
     buildFeatures {
@@ -50,6 +52,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("io.coil-kt:coil-compose:2.6.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

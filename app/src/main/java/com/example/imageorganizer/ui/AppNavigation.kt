@@ -7,24 +7,35 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.imageorganizer.data.UpdateChecker
+import com.example.imageorganizer.data.UpdateInfo
 import com.example.imageorganizer.ui.screen.CompareScreen
 import com.example.imageorganizer.ui.screen.ImageDetailScreen
 import com.example.imageorganizer.ui.screen.ImagesScreen
 import com.example.imageorganizer.ui.screen.OrganizeScreen
 import com.example.imageorganizer.ui.screen.RecycleBinScreen
+import com.example.imageorganizer.ui.screen.SettingsScreen
 import com.example.imageorganizer.ui.screen.ToolsScreen
 
 private data class NavItem(
@@ -44,6 +55,12 @@ private val navItems = listOf(
 fun AppNavigation() {
     val navController: NavHostController = rememberNavController()
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
+    val context = LocalContext.current
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        updateInfo = UpdateChecker.check(context)
+    }
 
     Scaffold(
         bottomBar = {
@@ -87,11 +104,35 @@ fun AppNavigation() {
             composable("compare") { CompareScreen() }
             composable("organize") { OrganizeScreen() }
             composable("tools") {
-                ToolsScreen(onOpenRecycleBin = { navController.navigate("recyclebin") })
+                ToolsScreen(
+                    onOpenRecycleBin = { navController.navigate("recyclebin") },
+                    onOpenSettings = { navController.navigate("settings") }
+                )
             }
             composable("recyclebin") {
                 RecycleBinScreen(onBack = { navController.popBackStack() })
             }
+            composable("settings") {
+                SettingsScreen(onBack = { navController.popBackStack() })
+            }
         }
+    }
+
+    val pending = updateInfo
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { updateInfo = null },
+            title = { Text("发现新版本") },
+            text = { Text("v${pending.versionCode} 已发布，是否下载安装？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    UpdateChecker.downloadAndInstall(context, pending.downloadUrl)
+                    updateInfo = null
+                }) { Text("立即更新") }
+            },
+            dismissButton = {
+                TextButton(onClick = { updateInfo = null }) { Text("稍后") }
+            }
+        )
     }
 }

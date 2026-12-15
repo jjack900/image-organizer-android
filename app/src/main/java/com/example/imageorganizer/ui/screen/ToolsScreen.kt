@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ToolsScreen(onOpenRecycleBin: () -> Unit) {
+fun ToolsScreen(onOpenRecycleBin: () -> Unit, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
     val coming: () -> Unit = {
         Toast.makeText(context, "第三阶段接入工具功能", Toast.LENGTH_SHORT).show()
@@ -30,7 +30,7 @@ fun ToolsScreen(onOpenRecycleBin: () -> Unit) {
             FeatureCard("识别图中文字", "本地离线 OCR，中英文，可复制/保存 TXT", coming)
             FeatureCard("文档提取图片", "docx / xlsx / pptx / pdf 提取内嵌图片", coming)
             FeatureCard("删除与提取记录", "查看回收站、删除记录、提取记录", onOpenRecycleBin)
-            FeatureCard("设置", "相似阈值、输出目录等", coming)
+            FeatureCard("设置", "版本信息与检查更新", onOpenSettings)
         }
     }
 }
