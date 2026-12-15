@@ -29,7 +29,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.imageorganizer.data.UpdateChecker
-import com.example.imageorganizer.data.UpdateInfo
+import com.example.imageorganizer.data.UpdateChecker.UpdateInfo
 import com.example.imageorganizer.ui.screen.CompareScreen
 import com.example.imageorganizer.ui.screen.ImageDetailScreen
 import com.example.imageorganizer.ui.screen.ImagesScreen

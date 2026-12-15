@@ -27,7 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.imageorganizer.data.UpdateChecker
-import com.example.imageorganizer.data.UpdateInfo
+import com.example.imageorganizer.data.UpdateChecker.UpdateInfo
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
