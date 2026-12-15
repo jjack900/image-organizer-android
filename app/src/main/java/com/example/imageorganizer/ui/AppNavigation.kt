@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -27,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -130,7 +133,15 @@ fun AppNavigation() {
         AlertDialog(
             onDismissRequest = { updateInfo = null },
             title = { Text("发现新版本") },
-            text = { Text("v${pending.versionCode} 已发布，是否下载安装？") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("v${pending.versionCode} 已发布，是否下载安装？")
+                    TextButton(onClick = {
+                        UpdateChecker.openReleasePage(context)
+                        updateInfo = null
+                    }) { Text("浏览器下载") }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -139,12 +150,6 @@ fun AppNavigation() {
                     UpdateChecker.downloadAndInstall(context, pending.downloadUrl)
                     updateInfo = null
                 }) { Text("立即更新") }
-            },
-            neutralButton = {
-                TextButton(onClick = {
-                    UpdateChecker.openReleasePage(context)
-                    updateInfo = null
-                }) { Text("浏览器下载") }
             },
             dismissButton = {
                 TextButton(onClick = { updateInfo = null }) { Text("稍后") }
