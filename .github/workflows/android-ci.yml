@@ -34,6 +34,23 @@ jobs:
             "$SDKMGR" "platforms;android-35" "build-tools;35.0.0"
           fi
 
+      # 固定 debug 签名：缓存 ~/.android/debug.keystore，保证每次构建签名一致，
+      # 否则 App 内更新会因「与已安装应用签名不同」而安装失败。
+      - name: Cache debug keystore
+        id: ks-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Generate debug keystore if missing
+        if: steps.ks-cache.outputs.cache-hit != 'true'
+        run: |
+          keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
