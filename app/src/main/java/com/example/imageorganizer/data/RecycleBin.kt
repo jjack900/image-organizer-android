@@ -1,5 +1,6 @@
 package com.example.imageorganizer.data
 
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -147,29 +148,42 @@ object RecycleBin {
         }
     }
 
-    fun deleteForever(context: Context, item: RecycledItem) {
-        deleteOriginal(context, item.uriString)
-        val list = all(context).filter { it.uriString != item.uriString }
-        save(context, list)
-        val file = File(item.backupPath)
-        if (file.exists()) file.delete()
+    /**
+     * 创建批量删除请求，把多张原图放进同一个系统确认框。
+     * 调用方用 ActivityResultLauncher 拉起 intentSender，用户一次确认即可全部删除。
+     * 返回 null 表示旧版已直接删除、无需再拉起确认框。
+     */
+    fun createDeleteRequest(context: Context, items: List<RecycledItem>): PendingIntent? {
+        if (items.isEmpty()) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            items.forEach { item ->
+                try {
+                    context.contentResolver.delete(Uri.parse(item.uriString), null, null)
+                } catch (e: Exception) {
+                    // 忽略单张失败
+                }
+            }
+            return null
+        }
+        val uris = items.mapNotNull { item ->
+            runCatching { Uri.parse(item.uriString) }.getOrNull()
+        }
+        if (uris.isEmpty()) return null
+        return try {
+            MediaStore.createDeleteRequest(context.contentResolver, uris)
+        } catch (e: Exception) {
+            null
+        }
     }
 
-    /**
-     * 真正从系统相册删除原图，彻底删除/清空后图片不会在图片页复活。
-     * Android 11+ 走 MediaStore 系统确认框；旧版直接删除。
-     */
-    private fun deleteOriginal(context: Context, uriString: String) {
-        try {
-            val uri = Uri.parse(uriString)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
-                    .send()
-            } else {
-                context.contentResolver.delete(uri, null, null)
-            }
-        } catch (e: Exception) {
-            // 用户取消确认或权限不足时忽略：记录仍移除，图片不再在 App 内显示
+    /** 移除记录与备份（在用户确认删除后调用） */
+    fun removeRecords(context: Context, items: List<RecycledItem>) {
+        val keys = items.map { it.uriString }.toSet()
+        val list = all(context).filterNot { it.uriString in keys }
+        save(context, list)
+        items.forEach { item ->
+            val file = File(item.backupPath)
+            if (file.exists()) file.delete()
         }
     }
 

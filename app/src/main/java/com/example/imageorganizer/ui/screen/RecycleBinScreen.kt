@@ -1,6 +1,10 @@
 package com.example.imageorganizer.ui.screen
 
+import android.app.Activity
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +46,35 @@ fun RecycleBinScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var items by remember { mutableStateOf(RecycleBin.all(context)) }
     var confirmClear by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<List<RecycledItem>>(emptyList()) }
+
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && pendingDelete.isNotEmpty()) {
+            val count = pendingDelete.size
+            RecycleBin.removeRecords(context, pendingDelete)
+            items = RecycleBin.all(context)
+            Toast.makeText(context, "已永久删除 $count 张", Toast.LENGTH_SHORT).show()
+        }
+        pendingDelete = emptyList()
+    }
+
+    fun requestDelete(targets: List<RecycledItem>) {
+        if (targets.isEmpty()) return
+        pendingDelete = targets
+        val intent = RecycleBin.createDeleteRequest(context, targets)
+        if (intent == null) {
+            // 旧版已直接删除，直接移除记录
+            val count = targets.size
+            RecycleBin.removeRecords(context, targets)
+            items = RecycleBin.all(context)
+            pendingDelete = emptyList()
+            Toast.makeText(context, "已永久删除 $count 张", Toast.LENGTH_SHORT).show()
+        } else {
+            deleteLauncher.launch(IntentSenderRequest.Builder(intent.intentSender).build())
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -100,10 +133,7 @@ fun RecycleBinScreen(onBack: () -> Unit) {
                                 Toast.makeText(context, "恢复失败", Toast.LENGTH_SHORT).show()
                             }
                         }) { Text("恢复") }
-                        TextButton(onClick = {
-                            RecycleBin.deleteForever(context, item)
-                            items = RecycleBin.all(context)
-                        }) { Text("彻底删除") }
+                        TextButton(onClick = { requestDelete(listOf(item)) }) { Text("彻底删除") }
                     }
                 }
             }
@@ -117,9 +147,8 @@ fun RecycleBinScreen(onBack: () -> Unit) {
             text = { Text("将永久删除 ${items.size} 张备份图片，无法恢复。") },
             confirmButton = {
                 TextButton(onClick = {
-                    items.forEach { RecycleBin.deleteForever(context, it) }
-                    items = RecycleBin.all(context)
                     confirmClear = false
+                    requestDelete(items)
                 }) { Text("清空") }
             },
             dismissButton = {
