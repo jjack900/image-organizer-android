@@ -1,6 +1,10 @@
 package com.example.imageorganizer.ui
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -57,6 +61,9 @@ fun AppNavigation() {
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
     val context = LocalContext.current
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    val requestNotifications = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     LaunchedEffect(Unit) {
         updateInfo = UpdateChecker.check(context)
@@ -126,9 +133,18 @@ fun AppNavigation() {
             text = { Text("v${pending.versionCode} 已发布，是否下载安装？") },
             confirmButton = {
                 TextButton(onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                     UpdateChecker.downloadAndInstall(context, pending.downloadUrl)
                     updateInfo = null
                 }) { Text("立即更新") }
+            },
+            neutralButton = {
+                TextButton(onClick = {
+                    UpdateChecker.openReleasePage(context)
+                    updateInfo = null
+                }) { Text("浏览器下载") }
             },
             dismissButton = {
                 TextButton(onClick = { updateInfo = null }) { Text("稍后") }

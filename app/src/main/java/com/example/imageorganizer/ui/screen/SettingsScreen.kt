@@ -107,6 +107,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                         ) {
                             Text("下载并安装")
                         }
+                        androidx.compose.material3.TextButton(
+                            onClick = { UpdateChecker.openReleasePage(context) },
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Text("浏览器下载")
+                        }
                     }
                 }
             }

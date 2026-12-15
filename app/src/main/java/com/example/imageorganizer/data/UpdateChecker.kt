@@ -1,13 +1,11 @@
 package com.example.imageorganizer.data
 
 import android.app.DownloadManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
+import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -92,8 +90,9 @@ object UpdateChecker {
         }
     }
 
-    /** 用系统 DownloadManager 下载，完成后拉起安装器 */
+    /** 用系统 DownloadManager 下载；完成后由 UpdateInstallReceiver 发通知提示安装 */
     fun downloadAndInstall(context: Context, url: String) {
+        Toast.makeText(context, "已开始下载更新，完成后点通知栏安装", Toast.LENGTH_LONG).show()
         val request = DownloadManager.Request(Uri.parse(url)).apply {
             setTitle("图片整理助手更新")
             setDescription("正在下载新版本…")
@@ -108,30 +107,22 @@ object UpdateChecker {
         }
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val downloadId = manager.enqueue(request)
+        context.getSharedPreferences(UpdateInstallReceiver.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(UpdateInstallReceiver.KEY_ID, downloadId)
+            .commit()
+    }
 
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                if (id != downloadId) return
-                c.unregisterReceiver(this)
-                val uri = manager.getUriForDownloadedFile(downloadId) ?: return
-                val install = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                try {
-                    c.startActivity(install)
-                } catch (e: Exception) {
-                    // 用户未允许「安装未知应用」时忽略
-                }
-            }
-        }
-        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            context.registerReceiver(receiver, filter)
+    /** 兜底：用浏览器打开 Release 页手动下载 */
+    fun openReleasePage(context: Context) {
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://github.com/jjack900/image-organizer-android/releases/latest")
+        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        try {
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
         }
     }
 }
