@@ -24,6 +24,7 @@ import com.example.imageorganizer.ui.screen.CompareScreen
 import com.example.imageorganizer.ui.screen.ImageDetailScreen
 import com.example.imageorganizer.ui.screen.ImagesScreen
 import com.example.imageorganizer.ui.screen.OrganizeScreen
+import com.example.imageorganizer.ui.screen.RecycleBinScreen
 import com.example.imageorganizer.ui.screen.ToolsScreen
 
 private data class NavItem(
@@ -46,7 +47,7 @@ fun AppNavigation() {
 
     Scaffold(
         bottomBar = {
-            if (currentRoute != "detail/{uri}") {
+            if (currentRoute != "detail/{uri}" && currentRoute != "recyclebin") {
                 NavigationBar {
                     navItems.forEach { item ->
                         NavigationBarItem(
@@ -74,7 +75,8 @@ fun AppNavigation() {
                 ImagesScreen(
                     onImageClick = { item ->
                         navController.navigate("detail/${Uri.encode(item.uri.toString())}")
-                    }
+                    },
+                    onOpenRecycleBin = { navController.navigate("recyclebin") }
                 )
             }
             composable("detail/{uri}") { entry ->
@@ -84,7 +86,12 @@ fun AppNavigation() {
             }
             composable("compare") { CompareScreen() }
             composable("organize") { OrganizeScreen() }
-            composable("tools") { ToolsScreen() }
+            composable("tools") {
+                ToolsScreen(onOpenRecycleBin = { navController.navigate("recyclebin") })
+            }
+            composable("recyclebin") {
+                RecycleBinScreen(onBack = { navController.popBackStack() })
+            }
         }
     }
 }

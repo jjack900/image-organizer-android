@@ -3,53 +3,76 @@ package com.example.imageorganizer.ui.screen
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import coil.compose.AsyncImage
 import com.example.imageorganizer.data.ImageRepository
+import com.example.imageorganizer.data.RecycleBin
 import com.example.imageorganizer.model.ImageItem
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ImagesScreen(onImageClick: (ImageItem) -> Unit) {
+fun ImagesScreen(
+    onImageClick: (ImageItem) -> Unit,
+    onOpenRecycleBin: () -> Unit
+) {
     val context = LocalContext.current
     val images = remember { mutableStateListOf<ImageItem>() }
     val hasPermission = remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<Long>() }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_IMAGES
@@ -59,7 +82,9 @@ fun ImagesScreen(onImageClick: (ImageItem) -> Unit) {
 
     fun reload() {
         images.clear()
-        images.addAll(ImageRepository.loadImages(context))
+        images.addAll(
+            ImageRepository.loadImages(context).filterNot { RecycleBin.contains(context, it.uri) }
+        )
     }
 
     val launcher = rememberLauncherForActivityResult(
@@ -70,22 +95,77 @@ fun ImagesScreen(onImageClick: (ImageItem) -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        hasPermission.value = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        hasPermission.value =
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
         if (hasPermission.value) reload()
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("图片") },
-                actions = {
-                    if (hasPermission.value) {
-                        IconButton(onClick = { reload() }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "重新扫描")
+            if (selectionMode) {
+                TopAppBar(
+                    title = { Text("已选择 ${selected.size} 项") },
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            selectionMode = false
+                            selected.clear()
+                        }) {
+                            Icon(Icons.Filled.Close, contentDescription = "退出管理")
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = {
+                            if (selected.size == images.size) {
+                                selected.clear()
+                            } else {
+                                selected.clear()
+                                selected.addAll(images.map { it.id })
+                            }
+                        }) {
+                            Text(if (selected.size == images.size) "取消全选" else "全选")
                         }
                     }
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("图片") },
+                    actions = {
+                        TextButton(onClick = onOpenRecycleBin) { Text("回收站") }
+                        IconButton(onClick = { selectionMode = true }) {
+                            Icon(Icons.Filled.Check, contentDescription = "管理")
+                        }
+                        if (hasPermission.value) {
+                            IconButton(onClick = { reload() }) {
+                                Icon(Icons.Filled.Refresh, contentDescription = "重新扫描")
+                            }
+                        }
+                    }
+                )
+            }
+        },
+        bottomBar = {
+            if (selectionMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("已选择 ${selected.size} 项", style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            selectionMode = false
+                            selected.clear()
+                        }) { Text("取消") }
+                        Button(
+                            onClick = { if (selected.isNotEmpty()) confirmDelete = true },
+                            enabled = selected.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            )
+                        ) { Text("删除") }
+                    }
                 }
-            )
+            }
         }
     ) { padding ->
         if (!hasPermission.value) {
@@ -124,18 +204,54 @@ fun ImagesScreen(onImageClick: (ImageItem) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(images, key = { it.id }) { item ->
+                val isSelected = selected.contains(item.id)
                 Column(
-                    modifier = Modifier.clickable { onImageClick(item) }
-                ) {
-                    AsyncImage(
-                        model = item.uri,
-                        contentDescription = item.displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.combinedClickable(
+                        onClick = {
+                            if (selectionMode) {
+                                if (isSelected) selected.remove(item.id) else selected.add(item.id)
+                            } else {
+                                onImageClick(item)
+                            }
+                        },
+                        onLongClick = {
+                            selectionMode = true
+                            if (!isSelected) selected.add(item.id)
+                        }
                     )
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
+                        AsyncImage(
+                            model = item.uri,
+                            contentDescription = item.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                        )
+                        if (selectionMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary
+                                        else Color(0x66000000)
+                                    )
+                                    .border(2.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Text(
                         text = item.displayName,
                         style = MaterialTheme.typography.bodySmall,
@@ -151,5 +267,28 @@ fun ImagesScreen(onImageClick: (ImageItem) -> Unit) {
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("移入回收站") },
+            text = { Text("将 ${selected.size} 张图片移入 App 回收站，之后可在回收站恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val targets = images.filter { selected.contains(it.id) }
+                    var done = 0
+                    targets.forEach { if (RecycleBin.recycle(context, it)) done++ }
+                    confirmDelete = false
+                    selectionMode = false
+                    selected.clear()
+                    reload()
+                    Toast.makeText(context, "已移入回收站 $done 张", Toast.LENGTH_SHORT).show()
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
     }
 }
