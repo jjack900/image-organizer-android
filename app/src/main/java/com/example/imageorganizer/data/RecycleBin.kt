@@ -148,10 +148,30 @@ object RecycleBin {
     }
 
     fun deleteForever(context: Context, item: RecycledItem) {
+        deleteOriginal(context, item.uriString)
         val list = all(context).filter { it.uriString != item.uriString }
         save(context, list)
         val file = File(item.backupPath)
         if (file.exists()) file.delete()
+    }
+
+    /**
+     * 真正从系统相册删除原图，彻底删除/清空后图片不会在图片页复活。
+     * Android 11+ 走 MediaStore 系统确认框；旧版直接删除。
+     */
+    private fun deleteOriginal(context: Context, uriString: String) {
+        try {
+            val uri = Uri.parse(uriString)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
+                    .intentSender
+                    .send()
+            } else {
+                context.contentResolver.delete(uri, null, null)
+            }
+        } catch (e: Exception) {
+            // 用户取消确认或权限不足时忽略：记录仍移除，图片不再在 App 内显示
+        }
     }
 
     private fun mimeFor(name: String): String =

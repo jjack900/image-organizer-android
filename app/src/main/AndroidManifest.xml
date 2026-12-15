@@ -7,6 +7,10 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- 旧版 Android 删除相册图片需要写权限 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <!-- 检查 GitHub 更新、下载 APK -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 安装更新包（首次需用户允许「安装未知应用」） -->
