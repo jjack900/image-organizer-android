@@ -164,7 +164,6 @@ object RecycleBin {
             val uri = Uri.parse(uriString)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
-                    .intentSender
                     .send()
             } else {
                 context.contentResolver.delete(uri, null, null)
