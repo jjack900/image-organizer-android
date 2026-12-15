@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">图片整理助手</string>
+    <string name="tab_images">图片</string>
+    <string name="tab_compare">对比</string>
+    <string name="tab_organize">整理</string>
+    <string name="tab_tools">工具</string>
+</resources>
