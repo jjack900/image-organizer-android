@@ -152,6 +152,70 @@ private fun loadCache(context: Context, currentImages: List<ImageItem>): Compare
     }
 }
 
+/** Remove deleted image ids from cache so next open uses cache directly (no rescan). */
+private fun updateCacheAfterDelete(context: Context, deletedIds: Set<Long>) {
+    val raw = context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+        .getString(CACHE_KEY, null) ?: return
+    try {
+        val json = JSONObject(raw)
+        // Remove from hashes
+        val hashArr = JSONArray()
+        json.getJSONArray("hashes").let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (o.getLong("id") !in deletedIds) hashArr.put(o)
+            }
+        }
+        json.put("hashes", hashArr)
+        // Remove from sizeGroups
+        val sizeArr = JSONArray()
+        json.getJSONArray("sizeGroups").let { arr ->
+            for (i in 0 until arr.length()) {
+                val g = arr.getJSONArray(i)
+                val filtered = mutableListOf<Long>()
+                for (j in 0 until g.length()) {
+                    val id = g.getLong(j)
+                    if (id !in deletedIds) filtered.add(id)
+                }
+                if (filtered.size > 1) {
+                    val newG = JSONArray()
+                    filtered.forEach { newG.put(it) }
+                    sizeArr.put(newG)
+                }
+            }
+        }
+        json.put("sizeGroups", sizeArr)
+        // Remove from similarGroups
+        val simArr = JSONArray()
+        json.getJSONArray("similarGroups").let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val ids = o.getJSONArray("ids")
+                val filtered = mutableListOf<Long>()
+                for (j in 0 until ids.length()) {
+                    val id = ids.getLong(j)
+                    if (id !in deletedIds) filtered.add(id)
+                }
+                if (filtered.size > 1) {
+                    val newO = JSONObject()
+                    val newIds = JSONArray()
+                    filtered.forEach { newIds.put(it) }
+                    newO.put("ids", newIds)
+                    newO.put("minSim", o.getInt("minSim"))
+                    simArr.put(newO)
+                }
+            }
+        }
+        json.put("similarGroups", simArr)
+        // Don't decrement count — recycled images still exist in MediaStore,
+        // so count must stay in sync. Only groups are filtered.
+        context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+            .edit().putString(CACHE_KEY, json.toString()).commit()
+    } catch (e: Exception) {
+        // Cache update failed — next open will rescan, not critical
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CompareScreen(onOpenRecycleBin: () -> Unit) {
@@ -282,6 +346,8 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
             val filtered = group.images.filterNot { it.id in deletedIds }
             if (filtered.size > 1) SimilarGroup(filtered, group.minSimilarity) else null
         }
+        // Update cache so next open doesn't need full rescan
+        updateCacheAfterDelete(context, deletedIds)
     }
 
     Scaffold(
