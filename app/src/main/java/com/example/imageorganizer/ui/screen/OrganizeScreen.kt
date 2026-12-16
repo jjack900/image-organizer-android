@@ -5,7 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -16,13 +20,24 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OrganizeScreen() {
+fun OrganizeScreen(onOpenRecycleBin: () -> Unit) {
     val context = LocalContext.current
     val coming: () -> Unit = {
         Toast.makeText(context, "第三阶段接入整理功能", Toast.LENGTH_SHORT).show()
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("整理") }) }) { padding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("整理") },
+                actions = {
+                    IconButton(onClick = onOpenRecycleBin) {
+                        Icon(Icons.Filled.DeleteSweep, contentDescription = "回收站")
+                    }
+                }
+            )
+        }
+    ) { padding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

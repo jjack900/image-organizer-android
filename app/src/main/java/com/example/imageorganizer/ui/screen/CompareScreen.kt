@@ -1,15 +1,14 @@
 package com.example.imageorganizer.ui.screen
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,7 +56,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
@@ -64,15 +63,98 @@ import com.example.imageorganizer.data.ImageHash
 import com.example.imageorganizer.data.ImageRepository
 import com.example.imageorganizer.data.RecycleBin
 import com.example.imageorganizer.model.ImageItem
+import org.json.JSONArray
+import org.json.JSONObject
 
 private data class SimilarGroup(
     val images: List<ImageItem>,
     val minSimilarity: Int
 )
 
+/** Cached scan results stored in SharedPreferences to avoid rescanning. */
+private data class CompareCache(
+    val imageCount: Int,
+    val hashes: Map<Long, Long>,
+    val sizeGroups: List<List<ImageItem>>,
+    val similarGroups: List<SimilarGroup>
+)
+
+private const val CACHE_PREFS = "compare_cache"
+private const val CACHE_KEY = "last_scan"
+
+private fun saveCache(context: Context, cache: CompareCache) {
+    val json = JSONObject()
+    json.put("count", cache.imageCount)
+    val hashArr = JSONArray()
+    cache.hashes.forEach { (id, hash) ->
+        val o = JSONObject()
+        o.put("id", id)
+        o.put("hash", hash)
+        hashArr.put(o)
+    }
+    json.put("hashes", hashArr)
+    val sizeArr = JSONArray()
+    cache.sizeGroups.forEach { group ->
+        val g = JSONArray()
+        group.forEach { img -> g.put(img.id) }
+        sizeArr.put(g)
+    }
+    json.put("sizeGroups", sizeArr)
+    val simArr = JSONArray()
+    cache.similarGroups.forEach { group ->
+        val g = JSONArray()
+        group.images.forEach { img -> g.put(img.id) }
+        val o = JSONObject()
+        o.put("ids", g)
+        o.put("minSim", group.minSimilarity)
+        simArr.put(o)
+    }
+    json.put("similarGroups", simArr)
+    context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(CACHE_KEY, json.toString()).commit()
+}
+
+private fun loadCache(context: Context, currentImages: List<ImageItem>): CompareCache? {
+    val raw = context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+        .getString(CACHE_KEY, null) ?: return null
+    return try {
+        val json = JSONObject(raw)
+        val count = json.getInt("count")
+        if (count != currentImages.size) return null // images changed, need rescan
+        val idToImg = currentImages.associateBy { it.id }
+        val hashes = mutableMapOf<Long, Long>()
+        json.getJSONArray("hashes").let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                hashes[o.getLong("id")] = o.getLong("hash")
+            }
+        }
+        val sizeGroups = mutableListOf<List<ImageItem>>()
+        json.getJSONArray("sizeGroups").let { arr ->
+            for (i in 0 until arr.length()) {
+                val g = arr.getJSONArray(i)
+                val imgs = (0 until g.length()).map { idToImg[g.getLong(it)]!! }
+                if (imgs.isNotEmpty()) sizeGroups.add(imgs)
+            }
+        }
+        val similarGroups = mutableListOf<SimilarGroup>()
+        json.getJSONArray("similarGroups").let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val ids = o.getJSONArray("ids")
+                val imgs = (0 until ids.length()).map { idToImg[ids.getLong(it)]!! }
+                if (imgs.size > 1) similarGroups.add(SimilarGroup(imgs, o.getInt("minSim")))
+            }
+        }
+        CompareCache(count, hashes, sizeGroups, similarGroups)
+    } catch (e: Exception) {
+        null
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun CompareScreen() {
+fun CompareScreen(onOpenRecycleBin: () -> Unit) {
     val context = LocalContext.current
     val images = remember { mutableStateListOf<ImageItem>() }
     val hasPermission = remember {
@@ -112,56 +194,75 @@ fun CompareScreen() {
         }
     }
 
-    fun loadImages() {
+    fun formatSize(bytes: Long): String {
+        val kb = bytes / 1024.0
+        return if (kb < 1024) "${kb.toInt()} KB" else String.format("%.1f MB", kb / 1024)
+    }
+
+    /** Scan images, compute hashes, group by size and similarity. Uses cache if image count unchanged. */
+    fun loadImages(forceRescan: Boolean = false) {
         if (!hasPermission.value) return
         loading = true
         Thread {
             val imgs = ImageRepository.loadImages(context)
-            // Group by exact size
-            val sizeMap = imgs.groupBy { it.size }.filter { it.value.size > 1 }.values.toList()
-            sizeGroups = sizeMap.sortedByDescending { it.sumOf { i -> i.size } }
-            // Compute pHash for similar grouping
-            val hashes = mutableMapOf<Long, Long>()
-            var progress = 0
-            for (img in imgs) {
-                hashes[img.id] = ImageHash.pHash(context, img.uri)
-                progress++
-                hashProgress = progress
-            }
-            // Group similar images (Hamming distance ≤ 10 = ≥84% similar)
-            val visited = mutableSetOf<Long>()
-            val groups = mutableListOf<SimilarGroup>()
-            for (img in imgs) {
-                if (img.id in visited) continue
-                val group = mutableListOf(img)
-                val groupHashes = mutableListOf(hashes[img.id] ?: 0L)
-                visited.add(img.id)
-                for (other in imgs) {
-                    if (other.id == img.id || other.id in visited) continue
-                    val h1 = hashes[img.id] ?: 0L
-                    val h2 = hashes[other.id] ?: 0L
-                    if (ImageHash.hammingDistance(h1, h2) <= 10) {
-                        group.add(other)
-                        groupHashes.add(h2)
-                        visited.add(other.id)
-                    }
+            val cached = if (!forceRescan) loadCache(context, imgs) else null
+            if (cached != null) {
+                // Use cached results
+                images.clear()
+                images.addAll(imgs)
+                sizeGroups = cached.sizeGroups
+                similarGroups = cached.similarGroups
+                loading = false
+            } else {
+                // Full scan + hash computation
+                val hashes = mutableMapOf<Long, Long>()
+                var progress = 0
+                for (img in imgs) {
+                    hashes[img.id] = ImageHash.pHash(context, img.uri)
+                    progress++
+                    hashProgress = progress
                 }
-                if (group.size > 1) {
-                    // Compute min pairwise similarity within group
-                    var minSim = 100
-                    for (i in group.indices) {
-                        for (j in i + 1 until group.size) {
-                            val sim = ImageHash.similarity(groupHashes[i], groupHashes[j])
-                            if (sim < minSim) minSim = sim
+                // Group by exact size
+                val sizeMap = imgs.groupBy { it.size }.filter { it.value.size > 1 }.values.toList()
+                val sizeGroupsResult = sizeMap.sortedByDescending { it.sumOf { i -> i.size } }
+                // Group similar images (Hamming distance ≤ 10 = ≥84% similar)
+                val visited = mutableSetOf<Long>()
+                val groups = mutableListOf<SimilarGroup>()
+                for (img in imgs) {
+                    if (img.id in visited) continue
+                    val group = mutableListOf(img)
+                    val groupHashes = mutableListOf(hashes[img.id] ?: 0L)
+                    visited.add(img.id)
+                    for (other in imgs) {
+                        if (other.id == img.id || other.id in visited) continue
+                        val h1 = hashes[img.id] ?: 0L
+                        val h2 = hashes[other.id] ?: 0L
+                        if (ImageHash.hammingDistance(h1, h2) <= 10) {
+                            group.add(other)
+                            groupHashes.add(h2)
+                            visited.add(other.id)
                         }
                     }
-                    groups.add(SimilarGroup(group, minSim))
+                    if (group.size > 1) {
+                        var minSim = 100
+                        for (i in group.indices) {
+                            for (j in i + 1 until group.size) {
+                                val sim = ImageHash.similarity(groupHashes[i], groupHashes[j])
+                                if (sim < minSim) minSim = sim
+                            }
+                        }
+                        groups.add(SimilarGroup(group, minSim))
+                    }
                 }
+                val similarResult = groups.sortedByDescending { it.images.size }
+                // Save cache
+                saveCache(context, CompareCache(imgs.size, hashes, sizeGroupsResult, similarResult))
+                images.clear()
+                images.addAll(imgs)
+                sizeGroups = sizeGroupsResult
+                similarGroups = similarResult
+                loading = false
             }
-            similarGroups = groups.sortedByDescending { it.images.size }
-            images.clear()
-            images.addAll(imgs)
-            loading = false
         }.start()
     }
 
@@ -171,22 +272,22 @@ fun CompareScreen() {
         }
     }
 
-    fun formatSize(bytes: Long): String {
-        val kb = bytes / 1024.0
-        return if (kb < 1024) "${kb.toInt()} KB" else String.format("%.1f MB", kb / 1024)
+    fun removeDeletedFromGroups(deletedIds: Set<Long>) {
+        sizeGroups = sizeGroups.mapNotNull { group ->
+            val filtered = group.filterNot { it.id in deletedIds }
+            if (filtered.size > 1) filtered else null
+        }
+        similarGroups = similarGroups.mapNotNull { group ->
+            val filtered = group.images.filterNot { it.id in deletedIds }
+            if (filtered.size > 1) SimilarGroup(filtered, group.minSimilarity) else null
+        }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        if (selectionMode) {
-                            "已选 ${selected.size} 张"
-                        } else {
-                            "对比"
-                        }
-                    )
+                    Text(if (selectionMode) "已选 ${selected.size} 张" else "对比")
                 },
                 navigationIcon = {
                     if (selectionMode) {
@@ -199,8 +300,11 @@ fun CompareScreen() {
                     }
                 },
                 actions = {
-                    IconButton(onClick = { loadImages() }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "刷新")
+                    IconButton(onClick = { loadImages(forceRescan = true) }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "重新扫描")
+                    }
+                    IconButton(onClick = onOpenRecycleBin) {
+                        Icon(Icons.Filled.DeleteSweep, contentDescription = "回收站")
                     }
                     if (selectionMode && selected.isNotEmpty()) {
                         IconButton(onClick = { confirmDelete = true }) {
@@ -211,18 +315,13 @@ fun CompareScreen() {
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding)
-        ) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             if (loading) {
                 LinearProgressIndicator(
                     progress = { (hashProgress.coerceIn(1, 100)) / 100f },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(
-                    "正在分析图片… ($hashProgress 张)",
-                    modifier = Modifier.padding(8.dp)
-                )
+                Text("正在分析图片… ($hashProgress 张)", modifier = Modifier.padding(8.dp))
             }
 
             TabRow(selectedTabIndex = tabIndex) {
@@ -233,45 +332,44 @@ fun CompareScreen() {
             when (tabIndex) {
                 0 -> SameSizeTab(
                     groups = sizeGroups,
-                    images = images,
                     selected = selected,
                     selectionMode = selectionMode,
-                    onToggleSelect = {
+                    onToggleSelect = { img ->
                         if (selectionMode) {
-                            if (selected.contains(it.id)) selected.remove(it.id) else selected.add(it.id)
+                            if (selected.contains(img.id)) selected.remove(img.id) else selected.add(img.id)
                         } else {
                             selectionMode = true
-                            selected.add(it.id)
+                            selected.add(img.id)
                         }
                     },
-                    onGroupClick = {
+                    onGroupClick = { group ->
                         if (!selectionMode) {
                             selectionMode = true
                             selected.clear()
-                            selected.addAll(it.map { img -> img.id })
+                            selected.addAll(group.map { it.id })
                         }
                     },
                     formatSize = ::formatSize,
-                    onLongClick = {
+                    onLongClick = { img ->
                         selectionMode = true
-                        selected.add(it.id)
+                        selected.add(img.id)
                     }
                 )
                 1 -> SimilarTab(
                     groups = similarGroups,
                     selected = selected,
                     selectionMode = selectionMode,
-                    onToggleSelect = {
+                    onToggleSelect = { img ->
                         if (selectionMode) {
-                            if (selected.contains(it.id)) selected.remove(it.id) else selected.add(it.id)
+                            if (selected.contains(img.id)) selected.remove(img.id) else selected.add(img.id)
                         } else {
                             selectionMode = true
-                            selected.add(it.id)
+                            selected.add(img.id)
                         }
                     },
-                    onLongClick = {
+                    onLongClick = { img ->
                         selectionMode = true
-                        selected.add(it.id)
+                        selected.add(img.id)
                     }
                 )
             }
@@ -286,7 +384,10 @@ fun CompareScreen() {
             confirmButton = {
                 TextButton(onClick = {
                     val toDelete = images.filter { it.id in selected }
+                    val deletedIds = toDelete.map { it.id }.toSet()
                     toDelete.forEach { RecycleBin.recycle(context, it) }
+                    // Remove deleted from displayed groups
+                    removeDeletedFromGroups(deletedIds)
                     selected.clear()
                     selectionMode = false
                     confirmDelete = false
@@ -303,7 +404,6 @@ fun CompareScreen() {
 @Composable
 private fun SameSizeTab(
     groups: List<List<ImageItem>>,
-    images: SnapshotStateList<ImageItem>,
     selected: SnapshotStateList<Long>,
     selectionMode: Boolean,
     onToggleSelect: (ImageItem) -> Unit,
@@ -395,7 +495,6 @@ private fun GroupCard(
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(bottom = 4.dp)
             )
-            // Simple 3-column grid (non-lazy, safe inside LazyColumn items)
             val rows = images.chunked(3)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 rows.forEach { rowImages ->
@@ -439,7 +538,6 @@ private fun GroupCard(
                                 )
                             }
                         }
-                        // Fill empty slots to keep row layout consistent
                         if (rowImages.size < 3) {
                             repeat(3 - rowImages.size) {
                                 Box(

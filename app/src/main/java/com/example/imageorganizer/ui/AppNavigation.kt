@@ -111,8 +111,12 @@ fun AppNavigation() {
                 val uri = Uri.parse(Uri.decode(encoded))
                 ImageDetailScreen(uri = uri, onBack = { navController.popBackStack() })
             }
-            composable("compare") { CompareScreen() }
-            composable("organize") { OrganizeScreen() }
+            composable("compare") {
+                CompareScreen(onOpenRecycleBin = { navController.navigate("recyclebin") })
+            }
+            composable("organize") {
+                OrganizeScreen(onOpenRecycleBin = { navController.navigate("recyclebin") })
+            }
             composable("tools") {
                 ToolsScreen(
                     onOpenRecycleBin = { navController.navigate("recyclebin") },
