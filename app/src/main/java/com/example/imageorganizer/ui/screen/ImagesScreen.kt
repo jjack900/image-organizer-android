@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -73,6 +73,7 @@ fun ImagesScreen(
     var selectionMode by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Long>() }
     var confirmDelete by remember { mutableStateOf(false) }
+    var viewerIndex by remember { mutableStateOf<Int?>(null) }
 
     val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_IMAGES
@@ -203,7 +204,7 @@ fun ImagesScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(images, key = { it.id }) { item ->
+            itemsIndexed(images, key = { _, it -> it.id }) { index, item ->
                 val isSelected = selected.contains(item.id)
                 Column(
                     modifier = Modifier.combinedClickable(
@@ -217,6 +218,9 @@ fun ImagesScreen(
                         onLongClick = {
                             selectionMode = true
                             if (!isSelected) selected.add(item.id)
+                        },
+                        onDoubleClick = {
+                            if (!selectionMode) viewerIndex = index
                         }
                     )
                 ) {
@@ -289,6 +293,15 @@ fun ImagesScreen(
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text("取消") }
             }
+        )
+    }
+
+    // Double tap a thumbnail -> full-screen zoomable viewer
+    viewerIndex?.let { start ->
+        ImageViewerDialog(
+            images = images.toList(),
+            startIndex = start,
+            onDismiss = { viewerIndex = null }
         )
     }
 }

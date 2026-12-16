@@ -11,16 +11,8 @@ import android.provider.MediaStore
  */
 object ImageHash {
 
-    /** Hamming distance between two 64-bit hashes. */
-    fun hammingDistance(a: Long, b: Long): Int {
-        var x = a xor b
-        var count = 0L
-        while (x != 0L) {
-            count += x and 1L
-            x = x shr 1
-        }
-        return count.toInt()
-    }
+    /** Hamming distance between two 64-bit hashes (single CPU instruction via bitCount). */
+    fun hammingDistance(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
 
     /** Percentage similarity (0..100) from Hamming distance on 64-bit hash. */
     fun similarity(a: Long, b: Long): Int {
@@ -49,9 +41,10 @@ object ImageHash {
     /**
      * Compute pHash (perceptual hash): downscale to 32×32 grayscale,
      * apply 2D DCT, take top-left 8×8 (skip DC), median threshold.
+     * Returns null if the image cannot be decoded.
      */
-    fun pHash(context: android.content.Context, uri: Uri): Long {
-        val bmp = decodeSampledBitmap(context, uri, 32, 32) ?: return 0L
+    fun pHash(context: android.content.Context, uri: Uri): Long? {
+        val bmp = decodeSampledBitmap(context, uri, 32, 32) ?: return null
         val gray = toGrayscaleMatrix(bmp) // 32×32 FloatArray
         bmp.recycle()
         val dct = dct2D(gray, 32)
@@ -147,13 +140,24 @@ object ImageHash {
 
     /** 1D DCT-II: out[k] = sum_{n=0}^{N-1} in[n] * cos(pi*(2n+1)*k / (2N)) */
     private fun dct1D(input: FloatArray, output: FloatArray, n: Int) {
-        val cosTable = Array(n) { k -> FloatArray(n) { t -> Math.cos(Math.PI * (2 * t + 1) * k / (2.0 * n)).toFloat() } }
+        val cosTable = cosTableFor(n)
         for (k in 0 until n) {
             var sum = 0.0f
             for (t in 0 until n) {
                 sum += input[t] * cosTable[k][t]
             }
             output[k] = sum
+        }
+    }
+
+    /** Cos tables are expensive to build (n² cos calls); cache one per size. */
+    private val cosTables = HashMap<Int, Array<FloatArray>>()
+
+    private fun cosTableFor(n: Int): Array<FloatArray> = synchronized(cosTables) {
+        cosTables.getOrPut(n) {
+            Array(n) { k ->
+                FloatArray(n) { t -> Math.cos(Math.PI * (2 * t + 1) * k / (2.0 * n)).toFloat() }
+            }
         }
     }
 }

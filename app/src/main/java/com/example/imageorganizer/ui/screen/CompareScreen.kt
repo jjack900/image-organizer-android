@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -64,157 +66,125 @@ import com.example.imageorganizer.data.ImageHash
 import com.example.imageorganizer.data.ImageRepository
 import com.example.imageorganizer.data.RecycleBin
 import com.example.imageorganizer.model.ImageItem
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 private data class SimilarGroup(
     val images: List<ImageItem>,
     val minSimilarity: Int
 )
 
-/** Cached scan results stored in SharedPreferences to avoid rescanning. */
-private data class CompareCache(
-    val imageCount: Int,
-    val hashes: Map<Long, Long>,
-    val sizeGroups: List<List<ImageItem>>,
-    val similarGroups: List<SimilarGroup>
-)
+/** Request to open the full-screen zoomable viewer. */
+private data class ViewerRequest(val images: List<ImageItem>, val index: Int)
 
 private const val CACHE_PREFS = "compare_cache"
-private const val CACHE_KEY = "last_scan"
+private const val CACHE_KEY = "hash_cache_v3"
+private const val SETTINGS_PREFS = "compare_settings"
+private const val KEY_THRESHOLD = "similarity_threshold"
+private const val DEFAULT_THRESHOLD = 84
+private const val MIN_THRESHOLD = 70
+private const val MAX_THRESHOLD = 99
 
-private fun saveCache(context: Context, cache: CompareCache) {
-    val json = JSONObject()
-    json.put("count", cache.imageCount)
-    val hashArr = JSONArray()
-    cache.hashes.forEach { (id, hash) ->
-        val o = JSONObject()
-        o.put("id", id)
-        o.put("hash", hash)
-        hashArr.put(o)
+/**
+ * Stable fingerprint for an image, used as the hash-cache key.
+ *
+ * Deliberately does NOT use the MediaStore id: ids get renumbered after media
+ * rescans, reboots or ROM updates, which would silently invalidate the whole
+ * cache. Name/size/date/dimensions stay stable for an unchanged file.
+ */
+private fun fingerprintOf(img: ImageItem): Long {
+    var h = -0x340d631b7bdddcdbL // FNV-1a 64-bit offset basis
+    for (ch in "${img.displayName}|${img.size}|${img.dateAdded}|${img.width}|${img.height}") {
+        h = h xor ch.code.toLong()
+        h *= 0x100000001b3L // FNV-1a 64-bit prime
     }
-    json.put("hashes", hashArr)
-    val sizeArr = JSONArray()
-    cache.sizeGroups.forEach { group ->
-        val g = JSONArray()
-        group.forEach { img -> g.put(img.id) }
-        sizeArr.put(g)
-    }
-    json.put("sizeGroups", sizeArr)
-    val simArr = JSONArray()
-    cache.similarGroups.forEach { group ->
-        val g = JSONArray()
-        group.images.forEach { img -> g.put(img.id) }
-        val o = JSONObject()
-        o.put("ids", g)
-        o.put("minSim", group.minSimilarity)
-        simArr.put(o)
-    }
-    json.put("similarGroups", simArr)
-    context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
-        .edit().putString(CACHE_KEY, json.toString()).commit()
+    return h
 }
 
-private fun loadCache(context: Context, currentImages: List<ImageItem>): CompareCache? {
-    val raw = context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
-        .getString(CACHE_KEY, null) ?: return null
-    return try {
-        val json = JSONObject(raw)
-        val count = json.getInt("count")
-        if (count != currentImages.size) return null // images changed, need rescan
-        val idToImg = currentImages.associateBy { it.id }
-        val hashes = mutableMapOf<Long, Long>()
-        json.getJSONArray("hashes").let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                hashes[o.getLong("id")] = o.getLong("hash")
-            }
-        }
-        val sizeGroups = mutableListOf<List<ImageItem>>()
-        json.getJSONArray("sizeGroups").let { arr ->
-            for (i in 0 until arr.length()) {
-                val g = arr.getJSONArray(i)
-                val imgs = (0 until g.length()).map { idToImg[g.getLong(it)]!! }
-                if (imgs.isNotEmpty()) sizeGroups.add(imgs)
-            }
-        }
-        val similarGroups = mutableListOf<SimilarGroup>()
-        json.getJSONArray("similarGroups").let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val ids = o.getJSONArray("ids")
-                val imgs = (0 until ids.length()).map { idToImg[ids.getLong(it)]!! }
-                if (imgs.size > 1) similarGroups.add(SimilarGroup(imgs, o.getInt("minSim")))
-            }
-        }
-        CompareCache(count, hashes, sizeGroups, similarGroups)
-    } catch (e: Exception) {
-        null
-    }
-}
+/** Similarity percentage -> max Hamming distance on a 64-bit hash. */
+private fun maxDistanceFor(threshold: Int): Int =
+    (((100 - threshold).toLong() * 64L) / 100L).toInt().coerceIn(1, 63)
 
-/** Remove deleted image ids from cache so next open uses cache directly (no rescan). */
-private fun updateCacheAfterDelete(context: Context, deletedIds: Set<Long>) {
+/** Load the fingerprint -> pHash cache. Compact "hexFp:hexHash," string. */
+private fun loadHashCache(context: Context): HashMap<Long, Long> {
     val raw = context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
-        .getString(CACHE_KEY, null) ?: return
+        .getString(CACHE_KEY, null) ?: return HashMap()
+    val map = HashMap<Long, Long>(raw.length / 17 + 16)
     try {
-        val json = JSONObject(raw)
-        // Remove from hashes
-        val hashArr = JSONArray()
-        json.getJSONArray("hashes").let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                if (o.getLong("id") !in deletedIds) hashArr.put(o)
-            }
+        for (entry in raw.split(',')) {
+            if (entry.length < 3) continue
+            val sep = entry.indexOf(':')
+            if (sep <= 0 || sep >= entry.length - 1) continue
+            map[java.lang.Long.parseUnsignedLong(entry.substring(0, sep), 16)] =
+                java.lang.Long.parseUnsignedLong(entry.substring(sep + 1), 16)
         }
-        json.put("hashes", hashArr)
-        // Remove from sizeGroups
-        val sizeArr = JSONArray()
-        json.getJSONArray("sizeGroups").let { arr ->
-            for (i in 0 until arr.length()) {
-                val g = arr.getJSONArray(i)
-                val filtered = mutableListOf<Long>()
-                for (j in 0 until g.length()) {
-                    val id = g.getLong(j)
-                    if (id !in deletedIds) filtered.add(id)
-                }
-                if (filtered.size > 1) {
-                    val newG = JSONArray()
-                    filtered.forEach { newG.put(it) }
-                    sizeArr.put(newG)
-                }
-            }
-        }
-        json.put("sizeGroups", sizeArr)
-        // Remove from similarGroups
-        val simArr = JSONArray()
-        json.getJSONArray("similarGroups").let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val ids = o.getJSONArray("ids")
-                val filtered = mutableListOf<Long>()
-                for (j in 0 until ids.length()) {
-                    val id = ids.getLong(j)
-                    if (id !in deletedIds) filtered.add(id)
-                }
-                if (filtered.size > 1) {
-                    val newO = JSONObject()
-                    val newIds = JSONArray()
-                    filtered.forEach { newIds.put(it) }
-                    newO.put("ids", newIds)
-                    newO.put("minSim", o.getInt("minSim"))
-                    simArr.put(newO)
-                }
-            }
-        }
-        json.put("similarGroups", simArr)
-        // Don't decrement count — recycled images still exist in MediaStore,
-        // so count must stay in sync. Only groups are filtered.
-        context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
-            .edit().putString(CACHE_KEY, json.toString()).commit()
     } catch (e: Exception) {
-        // Cache update failed — next open will rescan, not critical
+        map.clear()
     }
+    return map
+}
+
+/** Persist only fingerprints that still exist, so the cache prunes itself. */
+private fun saveHashCache(context: Context, currentFps: Collection<Long>, hashes: Map<Long, Long>) {
+    val sb = StringBuilder(currentFps.size * 20)
+    for (fp in currentFps) {
+        val h = hashes[fp] ?: continue
+        sb.append(java.lang.Long.toHexString(fp))
+            .append(':')
+            .append(java.lang.Long.toHexString(h))
+            .append(',')
+    }
+    context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(CACHE_KEY, sb.toString()).commit()
+}
+
+/**
+ * Group images whose pHashes are within [maxDistance] Hamming distance.
+ * Pure CPU over already-computed hashes (no decoding), so re-running it with a
+ * different similarity threshold is effectively free.
+ */
+private fun groupBySimilarity(
+    imgs: List<ImageItem>,
+    fpById: Map<Long, Long>,
+    hashes: Map<Long, Long>,
+    maxDistance: Int
+): List<SimilarGroup> {
+    val items = ArrayList<ImageItem>(imgs.size)
+    val hArr = ArrayList<Long>(imgs.size)
+    for (img in imgs) {
+        val fp = fpById[img.id] ?: continue
+        val h = hashes[fp] ?: continue
+        items.add(img)
+        hArr.add(h)
+    }
+    if (items.size < 2) return emptyList()
+    val used = BooleanArray(items.size)
+    val groups = mutableListOf<SimilarGroup>()
+    for (i in items.indices) {
+        if (used[i]) continue
+        used[i] = true
+        val members = mutableListOf(items[i])
+        val memberHashes = mutableListOf(hArr[i])
+        for (j in i + 1 until items.size) {
+            if (used[j]) continue
+            if (ImageHash.hammingDistance(hArr[i], hArr[j]) <= maxDistance) {
+                used[j] = true
+                members.add(items[j])
+                memberHashes.add(hArr[j])
+            }
+        }
+        if (members.size > 1) {
+            var minSim = 100
+            for (a in memberHashes.indices) {
+                for (b in a + 1 until memberHashes.size) {
+                    val sim = ImageHash.similarity(memberHashes[a], memberHashes[b])
+                    if (sim < minSim) minSim = sim
+                }
+            }
+            groups.add(SimilarGroup(members, minSim))
+        }
+    }
+    return groups.sortedByDescending { it.images.size }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -234,14 +204,27 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
         )
     }
     var tabIndex by remember { mutableStateOf(0) }
-    var loading by remember { mutableStateOf(false) }
-    var hashProgress by remember { mutableStateOf(0) }
+    var hashing by remember { mutableStateOf(false) }
+    var hashDone by remember { mutableStateOf(0) }
+    var hashTotal by remember { mutableStateOf(0) }
     var similarGroups by remember { mutableStateOf<List<SimilarGroup>>(emptyList()) }
     var sizeGroups by remember { mutableStateOf<List<List<ImageItem>>>(emptyList()) }
     var selectionMode by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Long>() }
     var confirmDelete by remember { mutableStateOf(false) }
     var infoDialog by remember { mutableStateOf<ImageItem?>(null) }
+    var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
+    // Similarity threshold (percent). Persisted; changing it only re-groups cached hashes.
+    var threshold by remember {
+        mutableStateOf(
+            context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
+                .getInt(KEY_THRESHOLD, DEFAULT_THRESHOLD)
+                .coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)
+        )
+    }
+    // fingerprint -> pHash, and imageId -> fingerprint, kept so threshold changes re-group instantly.
+    var hashes by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+    var fpById by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -265,81 +248,93 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
         return if (kb < 1024) "${kb.toInt()} KB" else String.format("%.1f MB", kb / 1024)
     }
 
-    /** Scan images, compute hashes, group by size and similarity. Uses cache if image count unchanged. */
+    /**
+     * Incremental scan:
+     *  1. MediaStore query (cheap) -> same-size groups render instantly.
+     *  2. Only images whose content fingerprint is missing from the cache get
+     *     decoded+hashed. On a normal re-entry / app restart that's zero images.
+     *  3. Similar groups are rebuilt from cached hashes (pure CPU).
+     */
     fun loadImages(forceRescan: Boolean = false) {
-        if (!hasPermission.value) return
+        if (!hasPermission.value || hashing) return
         Thread {
             val imgs = ImageRepository.loadImages(context)
-            val cached = if (!forceRescan) loadCache(context, imgs) else null
-            if (cached != null) {
-                // Use cached results — instant display
-                images.clear()
-                images.addAll(imgs)
-                sizeGroups = cached.sizeGroups
-                similarGroups = cached.similarGroups
-                loading = false
-                hashProgress = 0
-            } else {
-                // Progressive: show size groups immediately (no hashing needed)
-                images.clear()
-                images.addAll(imgs)
-                val sizeMap = imgs.groupBy { it.size }.filter { it.value.size > 1 }.values.toList()
-                val sizeGroupsResult = sizeMap.sortedByDescending { it.sumOf { i -> i.size } }
-                sizeGroups = sizeGroupsResult
-                hashProgress = 0
-                // Compute hashes progressively, update similar groups as we go
-                val hashes = mutableMapOf<Long, Long>()
-                var progress = 0
-                for (img in imgs) {
-                    hashes[img.id] = ImageHash.pHash(context, img.uri)
-                    progress++
-                    hashProgress = progress
-                }
-                // Group similar images (Hamming distance ≤ 10 = ≥84% similar)
-                val visited = mutableSetOf<Long>()
-                val groups = mutableListOf<SimilarGroup>()
-                for (img in imgs) {
-                    if (img.id in visited) continue
-                    val group = mutableListOf(img)
-                    val groupHashes = mutableListOf(hashes[img.id] ?: 0L)
-                    visited.add(img.id)
-                    for (other in imgs) {
-                        if (other.id == img.id || other.id in visited) continue
-                        val h1 = hashes[img.id] ?: 0L
-                        val h2 = hashes[other.id] ?: 0L
-                        if (ImageHash.hammingDistance(h1, h2) <= 10) {
-                            group.add(other)
-                            groupHashes.add(h2)
-                            visited.add(other.id)
-                        }
-                    }
-                    if (group.size > 1) {
-                        var minSim = 100
-                        for (i in group.indices) {
-                            for (j in i + 1 until group.size) {
-                                val sim = ImageHash.similarity(groupHashes[i], groupHashes[j])
-                                if (sim < minSim) minSim = sim
-                            }
-                        }
-                        groups.add(SimilarGroup(group, minSim))
-                    }
-                }
-                val similarResult = groups.sortedByDescending { it.images.size }
-                // Save cache
-                saveCache(context, CompareCache(imgs.size, hashes, sizeGroupsResult, similarResult))
-                similarGroups = similarResult
-                loading = false
+            images.clear()
+            images.addAll(imgs)
+
+            // 1) Same size groups: metadata only, always instant.
+            sizeGroups = imgs.groupBy { it.size }
+                .filter { it.value.size > 1 }
+                .values
+                .sortedByDescending { g -> g.sumOf { it.size } }
+
+            // 2) Work out what still needs hashing.
+            val fps = HashMap<Long, Long>(imgs.size * 2)
+            for (img in imgs) fps[img.id] = fingerprintOf(img)
+            val cached = if (forceRescan) HashMap() else loadHashCache(context)
+            val known = HashMap<Long, Long>(fps.size)
+            var todo = 0
+            for (img in imgs) {
+                val fp = fps[img.id]!!
+                val h = cached[fp]
+                if (h != null) known[fp] = h else todo++
             }
+            fpById = fps
+            hashDone = 0
+            hashTotal = todo
+
+            if (todo == 0) {
+                // Fully cached: no decoding at all.
+                hashing = false
+                hashes = known
+                similarGroups = groupBySimilarity(imgs, fps, known, maxDistanceFor(threshold))
+                return@Thread
+            }
+
+            // 3) Hash only new/changed images.
+            hashing = true
+            var done = 0
+            for (img in imgs) {
+                val fp = fps[img.id]!!
+                if (known.containsKey(fp)) continue
+                ImageHash.pHash(context, img.uri)?.let { known[fp] = it }
+                done++
+                hashDone = done
+            }
+            saveHashCache(context, fps.values, known)
+            similarGroups = groupBySimilarity(imgs, fps, known, maxDistanceFor(threshold))
+            hashing = false
+            hashes = HashMap(known)
+        }.start()
+    }
+
+    // Re-group when the user drags the similarity slider (no decoding involved).
+    LaunchedEffect(threshold, hashes) {
+        context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_THRESHOLD, threshold).apply()
+        val imgs = images.toList()
+        val h = hashes
+        if (imgs.isEmpty() || h.isEmpty() || hashing) return@LaunchedEffect
+        val fps = fpById
+        val maxDistance = maxDistanceFor(threshold)
+        // Debounce: dragging the slider restarts this effect, cancelling the delay.
+        delay(150)
+        Thread {
+            similarGroups = groupBySimilarity(imgs, fps, h, maxDistance)
         }.start()
     }
 
     LaunchedEffect(hasPermission.value) {
-        if (hasPermission.value && images.isEmpty() && !loading) {
+        if (hasPermission.value && images.isEmpty() && !hashing) {
             loadImages()
         }
     }
 
     fun removeDeletedFromGroups(deletedIds: Set<Long>) {
+        if (deletedIds.isEmpty()) return
+        // Keep the in-memory image list in sync, otherwise a threshold change
+        // would re-group and bring the deleted images back.
+        images.removeAll { it.id in deletedIds }
         sizeGroups = sizeGroups.mapNotNull { group ->
             val filtered = group.filterNot { it.id in deletedIds }
             if (filtered.size > 1) filtered else null
@@ -348,8 +343,8 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
             val filtered = group.images.filterNot { it.id in deletedIds }
             if (filtered.size > 1) SimilarGroup(filtered, group.minSimilarity) else null
         }
-        // Update cache so next open doesn't need full rescan
-        updateCacheAfterDelete(context, deletedIds)
+        // The hash cache is keyed by content fingerprint, so nothing to invalidate:
+        // entries for deleted files are pruned on the next save.
     }
 
     Scaffold(
@@ -385,17 +380,25 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (hashProgress > 0 && similarGroups.isEmpty()) {
+            if (hashing && hashTotal > 0) {
                 LinearProgressIndicator(
-                    progress = { (hashProgress.coerceIn(1, 100)) / 100f },
+                    progress = { (hashDone.toFloat() / hashTotal).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("正在分析相似图片… ($hashProgress 张)", modifier = Modifier.padding(8.dp))
+                Text(
+                    "正在分析新图片… ($hashDone/$hashTotal)",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
 
             TabRow(selectedTabIndex = tabIndex) {
                 Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("同大小") })
                 Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("相似图片") })
+            }
+
+            if (tabIndex == 1) {
+                SimilarityThresholdBar(threshold = threshold, onThresholdChange = { threshold = it })
             }
 
             when (tabIndex) {
@@ -429,12 +432,14 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                         } else {
                             infoDialog = img
                         }
-                    }
+                    },
+                    onImageDoubleClick = { group, index -> viewer = ViewerRequest(group, index) }
                 )
                 1 -> SimilarTab(
                     groups = similarGroups,
                     selected = selected,
                     selectionMode = selectionMode,
+                    threshold = threshold,
                     onToggleSelect = { img ->
                         if (selectionMode) {
                             if (selected.contains(img.id)) selected.remove(img.id) else selected.add(img.id)
@@ -453,7 +458,8 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                         } else {
                             infoDialog = img
                         }
-                    }
+                    },
+                    onImageDoubleClick = { group, index -> viewer = ViewerRequest(group, index) }
                 )
             }
         }
@@ -503,6 +509,47 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
             }
         )
     }
+
+    // Full-screen zoomable viewer (double tap a thumbnail)
+    viewer?.let { req ->
+        ImageViewerDialog(
+            images = req.images,
+            startIndex = req.index,
+            onDismiss = { viewer = null }
+        )
+    }
+}
+
+/** Compact similarity threshold slider shown above the similar-images list. */
+@Composable
+private fun SimilarityThresholdBar(threshold: Int, onThresholdChange: (Int) -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "相似度 ≥ $threshold%",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.widthIn(min = 96.dp)
+                )
+                Slider(
+                    value = threshold.toFloat(),
+                    onValueChange = { onThresholdChange(it.roundToInt()) },
+                    valueRange = MIN_THRESHOLD.toFloat()..MAX_THRESHOLD.toFloat(),
+                    steps = (MAX_THRESHOLD - MIN_THRESHOLD) - 1,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                )
+            }
+            Text(
+                "向左更宽松（更多结果），向右更严格（只要几乎一样的）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -514,7 +561,8 @@ private fun SameSizeTab(
     onGroupClick: (List<ImageItem>) -> Unit,
     formatSize: (Long) -> String,
     onLongClick: (ImageItem) -> Unit,
-    onImageClick: (ImageItem) -> Unit
+    onImageClick: (ImageItem) -> Unit,
+    onImageDoubleClick: (List<ImageItem>, Int) -> Unit
 ) {
     if (groups.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -535,7 +583,8 @@ private fun SameSizeTab(
                 onToggleSelect = onToggleSelect,
                 onGroupClick = { onGroupClick(group) },
                 onLongClick = onLongClick,
-                onImageClick = onImageClick
+                onImageClick = onImageClick,
+                onImageDoubleClick = onImageDoubleClick
             )
         }
     }
@@ -546,16 +595,18 @@ private fun SimilarTab(
     groups: List<SimilarGroup>,
     selected: SnapshotStateList<Long>,
     selectionMode: Boolean,
+    threshold: Int,
     onToggleSelect: (ImageItem) -> Unit,
     onLongClick: (ImageItem) -> Unit,
-    onImageClick: (ImageItem) -> Unit
+    onImageClick: (ImageItem) -> Unit,
+    onImageDoubleClick: (List<ImageItem>, Int) -> Unit
 ) {
     if (groups.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("没有发现相似图片")
                 Text(
-                    "相似度 ≥ 84%",
+                    "相似度 ≥ $threshold%",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -576,7 +627,8 @@ private fun SimilarTab(
                 onToggleSelect = onToggleSelect,
                 onGroupClick = {},
                 onLongClick = onLongClick,
-                onImageClick = onImageClick
+                onImageClick = onImageClick,
+                onImageDoubleClick = onImageDoubleClick
             )
         }
     }
@@ -592,7 +644,8 @@ private fun GroupCard(
     onToggleSelect: (ImageItem) -> Unit,
     onGroupClick: () -> Unit,
     onLongClick: (ImageItem) -> Unit,
-    onImageClick: (ImageItem) -> Unit
+    onImageClick: (ImageItem) -> Unit,
+    onImageDoubleClick: (List<ImageItem>, Int) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -608,9 +661,10 @@ private fun GroupCard(
             )
             val rows = images.chunked(3)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                rows.forEach { rowImages ->
+                rows.forEachIndexed { rowIndex, rowImages ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        rowImages.forEach { img ->
+                        rowImages.forEachIndexed { colIndex, img ->
+                            val imgIndex = rowIndex * 3 + colIndex
                             val isSelected = selectedIds.contains(img.id)
                             Box(
                                 modifier = Modifier
@@ -642,7 +696,8 @@ private fun GroupCard(
                                         .fillMaxSize()
                                         .combinedClickable(
                                             onClick = { onImageClick(img) },
-                                            onLongClick = { onLongClick(img) }
+                                            onLongClick = { onLongClick(img) },
+                                            onDoubleClick = { onImageDoubleClick(images, imgIndex) }
                                         )
                                 )
                             }
