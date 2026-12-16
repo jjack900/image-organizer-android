@@ -202,19 +202,26 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
     /** Scan images, compute hashes, group by size and similarity. Uses cache if image count unchanged. */
     fun loadImages(forceRescan: Boolean = false) {
         if (!hasPermission.value) return
-        loading = true
         Thread {
             val imgs = ImageRepository.loadImages(context)
             val cached = if (!forceRescan) loadCache(context, imgs) else null
             if (cached != null) {
-                // Use cached results
+                // Use cached results — instant display
                 images.clear()
                 images.addAll(imgs)
                 sizeGroups = cached.sizeGroups
                 similarGroups = cached.similarGroups
                 loading = false
+                hashProgress = 0
             } else {
-                // Full scan + hash computation
+                // Progressive: show size groups immediately (no hashing needed)
+                images.clear()
+                images.addAll(imgs)
+                val sizeMap = imgs.groupBy { it.size }.filter { it.value.size > 1 }.values.toList()
+                val sizeGroupsResult = sizeMap.sortedByDescending { it.sumOf { i -> i.size } }
+                sizeGroups = sizeGroupsResult
+                hashProgress = 0
+                // Compute hashes progressively, update similar groups as we go
                 val hashes = mutableMapOf<Long, Long>()
                 var progress = 0
                 for (img in imgs) {
@@ -222,9 +229,6 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                     progress++
                     hashProgress = progress
                 }
-                // Group by exact size
-                val sizeMap = imgs.groupBy { it.size }.filter { it.value.size > 1 }.values.toList()
-                val sizeGroupsResult = sizeMap.sortedByDescending { it.sumOf { i -> i.size } }
                 // Group similar images (Hamming distance ≤ 10 = ≥84% similar)
                 val visited = mutableSetOf<Long>()
                 val groups = mutableListOf<SimilarGroup>()
@@ -257,9 +261,6 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                 val similarResult = groups.sortedByDescending { it.images.size }
                 // Save cache
                 saveCache(context, CompareCache(imgs.size, hashes, sizeGroupsResult, similarResult))
-                images.clear()
-                images.addAll(imgs)
-                sizeGroups = sizeGroupsResult
                 similarGroups = similarResult
                 loading = false
             }
@@ -316,12 +317,12 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (loading) {
+            if (hashProgress > 0 && similarGroups.isEmpty()) {
                 LinearProgressIndicator(
                     progress = { (hashProgress.coerceIn(1, 100)) / 100f },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("正在分析图片… ($hashProgress 张)", modifier = Modifier.padding(8.dp))
+                Text("正在分析相似图片… ($hashProgress 张)", modifier = Modifier.padding(8.dp))
             }
 
             TabRow(selectedTabIndex = tabIndex) {
