@@ -46,6 +46,7 @@ jobs:
       - name: Generate debug keystore if missing
         if: steps.ks-cache.outputs.cache-hit != 'true'
         run: |
+          mkdir -p ~/.android
           keytool -genkeypair -v -keystore ~/.android/debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
