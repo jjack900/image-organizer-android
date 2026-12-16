@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -240,6 +241,7 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
     var selectionMode by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Long>() }
     var confirmDelete by remember { mutableStateOf(false) }
+    var infoDialog by remember { mutableStateOf<ImageItem?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -420,6 +422,13 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                     onLongClick = { img ->
                         selectionMode = true
                         selected.add(img.id)
+                    },
+                    onImageClick = { img ->
+                        if (selectionMode) {
+                            if (selected.contains(img.id)) selected.remove(img.id) else selected.add(img.id)
+                        } else {
+                            infoDialog = img
+                        }
                     }
                 )
                 1 -> SimilarTab(
@@ -437,6 +446,13 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                     onLongClick = { img ->
                         selectionMode = true
                         selected.add(img.id)
+                    },
+                    onImageClick = { img ->
+                        if (selectionMode) {
+                            if (selected.contains(img.id)) selected.remove(img.id) else selected.add(img.id)
+                        } else {
+                            infoDialog = img
+                        }
                     }
                 )
             }
@@ -466,6 +482,27 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
             }
         )
     }
+
+    // Image info dialog (file name, URI, size, dimensions)
+    infoDialog?.let { img ->
+        AlertDialog(
+            onDismissRequest = { infoDialog = null },
+            title = { Text(img.displayName, maxLines = 1, style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("路径: ${img.uri}", style = MaterialTheme.typography.bodySmall)
+                    Text("大小: ${formatSize(img.size)}")
+                    Text("尺寸: ${img.dimensions}")
+                    val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(img.dateAdded * 1000))
+                    Text("时间: $date")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { infoDialog = null }) { Text("关闭") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -476,7 +513,8 @@ private fun SameSizeTab(
     onToggleSelect: (ImageItem) -> Unit,
     onGroupClick: (List<ImageItem>) -> Unit,
     formatSize: (Long) -> String,
-    onLongClick: (ImageItem) -> Unit
+    onLongClick: (ImageItem) -> Unit,
+    onImageClick: (ImageItem) -> Unit
 ) {
     if (groups.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -496,7 +534,8 @@ private fun SameSizeTab(
                 selectionMode = selectionMode,
                 onToggleSelect = onToggleSelect,
                 onGroupClick = { onGroupClick(group) },
-                onLongClick = onLongClick
+                onLongClick = onLongClick,
+                onImageClick = onImageClick
             )
         }
     }
@@ -508,7 +547,8 @@ private fun SimilarTab(
     selected: SnapshotStateList<Long>,
     selectionMode: Boolean,
     onToggleSelect: (ImageItem) -> Unit,
-    onLongClick: (ImageItem) -> Unit
+    onLongClick: (ImageItem) -> Unit,
+    onImageClick: (ImageItem) -> Unit
 ) {
     if (groups.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -535,7 +575,8 @@ private fun SimilarTab(
                 selectionMode = selectionMode,
                 onToggleSelect = onToggleSelect,
                 onGroupClick = {},
-                onLongClick = onLongClick
+                onLongClick = onLongClick,
+                onImageClick = onImageClick
             )
         }
     }
@@ -550,7 +591,8 @@ private fun GroupCard(
     selectionMode: Boolean,
     onToggleSelect: (ImageItem) -> Unit,
     onGroupClick: () -> Unit,
-    onLongClick: (ImageItem) -> Unit
+    onLongClick: (ImageItem) -> Unit,
+    onImageClick: (ImageItem) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -560,7 +602,9 @@ private fun GroupCard(
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(bottom = 4.dp)
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .clickable { onGroupClick() }
             )
             val rows = images.chunked(3)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -597,9 +641,7 @@ private fun GroupCard(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .combinedClickable(
-                                            onClick = {
-                                                if (selectionMode) onToggleSelect(img) else onGroupClick()
-                                            },
+                                            onClick = { onImageClick(img) },
                                             onLongClick = { onLongClick(img) }
                                         )
                                 )
