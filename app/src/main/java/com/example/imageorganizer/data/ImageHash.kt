@@ -25,7 +25,12 @@ object ImageHash {
      * each bit = 1 if pixel > mean, else 0.
      */
     fun aHash(context: android.content.Context, uri: Uri): Long {
-        val bmp = decodeSampledBitmap(context, uri, 8, 8) ?: return 0L
+        var bmp = decodeSampledBitmap(context, uri, 8, 8) ?: return 0L
+        if (bmp.width < 8 || bmp.height < 8) {
+            val scaled = Bitmap.createScaledBitmap(bmp, 8, 8, true)
+            bmp.recycle()
+            bmp = scaled
+        }
         val pixels = IntArray(64)
         bmp.getPixels(pixels, 0, 8, 0, 0, 8, 8)
         bmp.recycle()
@@ -44,7 +49,14 @@ object ImageHash {
      * Returns null if the image cannot be decoded.
      */
     fun pHash(context: android.content.Context, uri: Uri): Long? {
-        val bmp = decodeSampledBitmap(context, uri, 32, 32) ?: return null
+        var bmp = decodeSampledBitmap(context, uri, 32, 32) ?: return null
+        // 极小图片（宽或高 < 32）解码后不足 32×32，直接做 DCT 会数组越界闪退。
+        // 统一放大到 32×32 再计算，保证矩阵尺寸固定。
+        if (bmp.width < 32 || bmp.height < 32) {
+            val scaled = Bitmap.createScaledBitmap(bmp, 32, 32, true)
+            bmp.recycle()
+            bmp = scaled
+        }
         val gray = toGrayscaleMatrix(bmp) // 32×32 FloatArray
         bmp.recycle()
         val dct = dct2D(gray, 32)

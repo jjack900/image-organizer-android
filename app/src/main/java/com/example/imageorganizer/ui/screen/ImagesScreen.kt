@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,9 @@ import coil.compose.AsyncImage
 import com.example.imageorganizer.data.ImageRepository
 import com.example.imageorganizer.data.RecycleBin
 import com.example.imageorganizer.model.ImageItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -68,6 +72,7 @@ fun ImagesScreen(
     onOpenRecycleBin: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val images = remember { mutableStateListOf<ImageItem>() }
     val hasPermission = remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -82,10 +87,17 @@ fun ImagesScreen(
     }
 
     fun reload() {
-        images.clear()
-        images.addAll(
-            ImageRepository.loadImages(context).filterNot { RecycleBin.contains(context, it.uri) }
-        )
+        // 扫描 + 回收站过滤全部放到后台线程，避免 8000 张时卡死主线程；
+        // 回收站 URI 只读一次成 Set，杜绝每张图片都解析一次 JSON 的 O(N²)。
+        scope.launch(Dispatchers.IO) {
+            val recycled = RecycleBin.allUriStrings(context)
+            val loaded = ImageRepository.loadImages(context)
+                .filterNot { it.uri.toString() in recycled }
+            withContext(Dispatchers.Main) {
+                images.clear()
+                images.addAll(loaded)
+            }
+        }
     }
 
     val launcher = rememberLauncherForActivityResult(
@@ -281,13 +293,18 @@ fun ImagesScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val targets = images.filter { selected.contains(it.id) }
-                    var done = 0
-                    targets.forEach { if (RecycleBin.recycle(context, it)) done++ }
                     confirmDelete = false
                     selectionMode = false
                     selected.clear()
-                    reload()
-                    Toast.makeText(context, "已移入回收站 $done 张", Toast.LENGTH_SHORT).show()
+                    // 逐张备份文件放后台，勾选很多张时不会卡住 UI 线程。
+                    scope.launch(Dispatchers.IO) {
+                        var done = 0
+                        targets.forEach { if (RecycleBin.recycle(context, it)) done++ }
+                        withContext(Dispatchers.Main) {
+                            reload()
+                            Toast.makeText(context, "已移入回收站 $done 张", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }) { Text("删除") }
             },
             dismissButton = {

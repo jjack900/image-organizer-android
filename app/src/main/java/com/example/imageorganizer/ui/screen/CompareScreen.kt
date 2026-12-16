@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
@@ -66,7 +67,10 @@ import com.example.imageorganizer.data.ImageHash
 import com.example.imageorganizer.data.ImageRepository
 import com.example.imageorganizer.data.RecycleBin
 import com.example.imageorganizer.model.ImageItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private data class SimilarGroup(
@@ -191,6 +195,7 @@ private fun groupBySimilarity(
 @Composable
 fun CompareScreen(onOpenRecycleBin: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val images = remember { mutableStateListOf<ImageItem>() }
     val hasPermission = remember {
         mutableStateOf(
@@ -257,13 +262,15 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
      */
     fun loadImages(forceRescan: Boolean = false) {
         if (!hasPermission.value || hashing) return
-        Thread {
+        hashing = true
+        scope.launch(Dispatchers.IO) {
+            // 回收站 URI 只读一次成 Set，避免逐张解析 JSON 的 O(N²)。
+            val recycled = RecycleBin.allUriStrings(context)
             val imgs = ImageRepository.loadImages(context)
-            images.clear()
-            images.addAll(imgs)
+                .filterNot { it.uri.toString() in recycled }
 
-            // 1) Same size groups: metadata only, always instant.
-            sizeGroups = imgs.groupBy { it.size }
+            // 1) Same size groups: metadata only, cheap.
+            val sizeGrps = imgs.groupBy { it.size }
                 .filter { it.value.size > 1 }
                 .values
                 .sortedByDescending { g -> g.sumOf { it.size } }
@@ -279,49 +286,57 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                 val h = cached[fp]
                 if (h != null) known[fp] = h else todo++
             }
-            fpById = fps
-            hashDone = 0
-            hashTotal = todo
 
-            if (todo == 0) {
-                // Fully cached: no decoding at all.
+            withContext(Dispatchers.Main) {
+                images.clear()
+                images.addAll(imgs)
+                sizeGroups = sizeGrps
+                fpById = fps
+                hashDone = 0
+                hashTotal = todo
+            }
+
+            if (todo > 0) {
+                // 3) Hash only new/changed images. 8000 张首次会比较久，
+                //    但进度可见，且协程附着在页面生命周期上，离开即取消，不会后台空转发烫。
+                var done = 0
+                for (img in imgs) {
+                    val fp = fps[img.id]!!
+                    if (known.containsKey(fp)) continue
+                    ImageHash.pHash(context, img.uri)?.let { known[fp] = it }
+                    done++
+                    // 每 20 张回主线程刷一次进度，避免 8000 次线程切换本身造成发热。
+                    if (done % 20 == 0) withContext(Dispatchers.Main) { hashDone = done }
+                }
+                withContext(Dispatchers.Main) { hashDone = done }
+                saveHashCache(context, fps.values, known)
+            }
+
+            withContext(Dispatchers.Main) {
+                hashes = HashMap(known)
+                // 分组交给下方 LaunchedEffect(threshold, hashes) 统一做，避免同一次扫描算两遍 O(N²)。
                 hashing = false
-                hashes = known
-                similarGroups = groupBySimilarity(imgs, fps, known, maxDistanceFor(threshold))
-                return@Thread
             }
-
-            // 3) Hash only new/changed images.
-            hashing = true
-            var done = 0
-            for (img in imgs) {
-                val fp = fps[img.id]!!
-                if (known.containsKey(fp)) continue
-                ImageHash.pHash(context, img.uri)?.let { known[fp] = it }
-                done++
-                hashDone = done
-            }
-            saveHashCache(context, fps.values, known)
-            similarGroups = groupBySimilarity(imgs, fps, known, maxDistanceFor(threshold))
-            hashing = false
-            hashes = HashMap(known)
-        }.start()
+        }
     }
 
-    // Re-group when the user drags the similarity slider (no decoding involved).
+    // Re-group when the user drags the similarity slider or hashes finish loading.
+    // 用协程 + 防抖：快速拖动时旧协程被取消，不会堆积裸线程；分组放后台算，结果回主线程写。
     LaunchedEffect(threshold, hashes) {
         context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
             .edit().putInt(KEY_THRESHOLD, threshold).apply()
         val imgs = images.toList()
         val h = hashes
-        if (imgs.isEmpty() || h.isEmpty() || hashing) return@LaunchedEffect
         val fps = fpById
+        // 不依赖 hashing 布尔量：hashes 在扫描末尾一次性写入，这里拿到即为可用结果。
+        if (imgs.isEmpty() || h.isEmpty()) return@LaunchedEffect
         val maxDistance = maxDistanceFor(threshold)
-        // Debounce: dragging the slider restarts this effect, cancelling the delay.
+        // Debounce: dragging the slider restarts this effect, cancelling the previous run.
         delay(150)
-        Thread {
-            similarGroups = groupBySimilarity(imgs, fps, h, maxDistance)
-        }.start()
+        val groups = withContext(Dispatchers.Default) {
+            groupBySimilarity(imgs, fps, h, maxDistance)
+        }
+        similarGroups = groups
     }
 
     LaunchedEffect(hasPermission.value) {
@@ -474,13 +489,19 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                 TextButton(onClick = {
                     val toDelete = images.filter { it.id in selected }
                     val deletedIds = toDelete.map { it.id }.toSet()
-                    toDelete.forEach { RecycleBin.recycle(context, it) }
-                    // Remove deleted from displayed groups
+                    // Remove deleted from displayed groups (主线程，立即更新 UI)
                     removeDeletedFromGroups(deletedIds)
                     selected.clear()
                     selectionMode = false
                     confirmDelete = false
-                    Toast.makeText(context, "已移入回收站 ${toDelete.size} 张", Toast.LENGTH_SHORT).show()
+                    // 逐张备份文件放后台，勾选很多张时不卡 UI 线程。
+                    scope.launch(Dispatchers.IO) {
+                        var done = 0
+                        toDelete.forEach { if (RecycleBin.recycle(context, it)) done++ }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "已移入回收站 $done 张", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }) { Text("移入回收站") }
             },
             dismissButton = {

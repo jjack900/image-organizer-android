@@ -78,6 +78,13 @@ object RecycleBin {
         return all(context).any { it.uriString == key }
     }
 
+    /**
+     * 一次性读取回收站里所有原图 URI，供大批量列表过滤使用。
+     * 避免对每张图片都调用 all()/contains()——那会重复解析整个 JSON O(N²)。
+     */
+    fun allUriStrings(context: Context): Set<String> =
+        all(context).mapTo(HashSet()) { it.uriString }
+
     fun recycle(context: Context, item: ImageItem): Boolean {
         return try {
             val dir = File(context.filesDir, "recycle_bin")
