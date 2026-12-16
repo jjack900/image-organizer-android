@@ -64,5 +64,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.6.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    // ML Kit 离线 OCR：bundled 中文模型（含英文），模型打包进 APK，国内无需 Play 服务。
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

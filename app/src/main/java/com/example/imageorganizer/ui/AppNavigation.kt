@@ -38,8 +38,10 @@ import androidx.navigation.compose.rememberNavController
 import com.example.imageorganizer.data.UpdateChecker
 import com.example.imageorganizer.data.UpdateChecker.UpdateInfo
 import com.example.imageorganizer.ui.screen.CompareScreen
+import com.example.imageorganizer.ui.screen.ExtractScreen
 import com.example.imageorganizer.ui.screen.ImageDetailScreen
 import com.example.imageorganizer.ui.screen.ImagesScreen
+import com.example.imageorganizer.ui.screen.OcrScreen
 import com.example.imageorganizer.ui.screen.OrganizeScreen
 import com.example.imageorganizer.ui.screen.RecycleBinScreen
 import com.example.imageorganizer.ui.screen.SettingsScreen
@@ -74,7 +76,8 @@ fun AppNavigation() {
 
     Scaffold(
         bottomBar = {
-            if (currentRoute != "detail/{uri}" && currentRoute != "recyclebin") {
+            if (currentRoute != "detail/{uri}" && currentRoute != "recyclebin" &&
+                currentRoute != "ocr" && currentRoute != "extract" && currentRoute != "settings") {
                 NavigationBar {
                     navItems.forEach { item ->
                         NavigationBarItem(
@@ -120,8 +123,16 @@ fun AppNavigation() {
             composable("tools") {
                 ToolsScreen(
                     onOpenRecycleBin = { navController.navigate("recyclebin") },
-                    onOpenSettings = { navController.navigate("settings") }
+                    onOpenSettings = { navController.navigate("settings") },
+                    onOpenOcr = { navController.navigate("ocr") },
+                    onOpenExtract = { navController.navigate("extract") }
                 )
+            }
+            composable("ocr") {
+                OcrScreen(onBack = { navController.popBackStack() })
+            }
+            composable("extract") {
+                ExtractScreen(onBack = { navController.popBackStack() })
             }
             composable("recyclebin") {
                 RecycleBinScreen(onBack = { navController.popBackStack() })
