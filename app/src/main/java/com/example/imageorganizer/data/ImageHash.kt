@@ -14,12 +14,12 @@ object ImageHash {
     /** Hamming distance between two 64-bit hashes. */
     fun hammingDistance(a: Long, b: Long): Int {
         var x = a xor b
-        var count = 0
+        var count = 0L
         while (x != 0L) {
             count += x and 1L
             x = x shr 1
         }
-        return count
+        return count.toInt()
     }
 
     /** Percentage similarity (0..100) from Hamming distance on 64-bit hash. */
@@ -116,7 +116,7 @@ object ImageHash {
                 val r = (p ushr 16) and 0xFF
                 val g = (p ushr 8) and 0xFF
                 val b = p and 0xFF
-                matrix[y][x] = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0f
+                matrix[y][x] = ((0.299 * r + 0.587 * g + 0.114 * b) / 255.0).toFloat()
             }
         }
         return matrix

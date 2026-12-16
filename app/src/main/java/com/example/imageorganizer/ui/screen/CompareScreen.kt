@@ -114,7 +114,7 @@ fun CompareScreen() {
 
     fun loadImages() {
         if (!hasPermission.value) return
-        loading.value = true
+        loading = true
         Thread {
             val imgs = ImageRepository.loadImages(context)
             // Group by exact size
@@ -161,12 +161,12 @@ fun CompareScreen() {
             similarGroups = groups.sortedByDescending { it.images.size }
             images.clear()
             images.addAll(imgs)
-            loading.value = false
+            loading = false
         }.start()
     }
 
     LaunchedEffect(hasPermission.value) {
-        if (hasPermission.value && images.isEmpty() && !loading.value) {
+        if (hasPermission.value && images.isEmpty() && !loading) {
             loadImages()
         }
     }
@@ -214,7 +214,7 @@ fun CompareScreen() {
         Column(
             modifier = Modifier.fillMaxSize().padding(padding)
         ) {
-            if (loading.value) {
+            if (loading) {
                 LinearProgressIndicator(
                     progress = { (hashProgress.coerceIn(1, 100)) / 100f },
                     modifier = Modifier.fillMaxWidth()
@@ -238,10 +238,10 @@ fun CompareScreen() {
                     selectionMode = selectionMode,
                     onToggleSelect = {
                         if (selectionMode) {
-                            if (selected.contains(it)) selected.remove(it) else selected.add(it)
+                            if (selected.contains(it.id)) selected.remove(it.id) else selected.add(it.id)
                         } else {
                             selectionMode = true
-                            selected.add(it)
+                            selected.add(it.id)
                         }
                     },
                     onGroupClick = {
@@ -254,7 +254,7 @@ fun CompareScreen() {
                     formatSize = ::formatSize,
                     onLongClick = {
                         selectionMode = true
-                        selected.add(it)
+                        selected.add(it.id)
                     }
                 )
                 1 -> SimilarTab(
@@ -263,15 +263,15 @@ fun CompareScreen() {
                     selectionMode = selectionMode,
                     onToggleSelect = {
                         if (selectionMode) {
-                            if (selected.contains(it)) selected.remove(it) else selected.add(it)
+                            if (selected.contains(it.id)) selected.remove(it.id) else selected.add(it.id)
                         } else {
                             selectionMode = true
-                            selected.add(it)
+                            selected.add(it.id)
                         }
                     },
                     onLongClick = {
                         selectionMode = true
-                        selected.add(it)
+                        selected.add(it.id)
                     }
                 )
             }
