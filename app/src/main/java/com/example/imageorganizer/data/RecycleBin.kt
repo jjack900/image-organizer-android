@@ -110,6 +110,8 @@ object RecycleBin {
                 )
             )
             save(context, list)
+            // 独立的删除历史：即使之后从回收站永久删除，这条记录仍保留
+            DeleteRecords.addRecycled(context, item.displayName, item.size, item.uri.toString())
             true
         } catch (e: Exception) {
             false
@@ -188,6 +190,8 @@ object RecycleBin {
         val keys = items.map { it.uriString }.toSet()
         val list = all(context).filterNot { it.uriString in keys }
         save(context, list)
+        // 删除历史里把这些条目标记为「已永久删除」，不删历史本身
+        DeleteRecords.markPermanent(context, keys)
         items.forEach { item ->
             val file = File(item.backupPath)
             if (file.exists()) file.delete()

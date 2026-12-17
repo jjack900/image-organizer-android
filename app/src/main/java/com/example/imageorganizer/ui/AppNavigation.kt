@@ -38,12 +38,15 @@ import androidx.navigation.compose.rememberNavController
 import com.example.imageorganizer.data.UpdateChecker
 import com.example.imageorganizer.data.UpdateChecker.UpdateInfo
 import com.example.imageorganizer.ui.screen.CompareScreen
+import com.example.imageorganizer.ui.screen.DeleteRecordsScreen
+import com.example.imageorganizer.ui.screen.ExtractRecordsScreen
 import com.example.imageorganizer.ui.screen.ExtractScreen
 import com.example.imageorganizer.ui.screen.ImageDetailScreen
 import com.example.imageorganizer.ui.screen.ImagesScreen
 import com.example.imageorganizer.ui.screen.OcrScreen
 import com.example.imageorganizer.ui.screen.OrganizeScreen
 import com.example.imageorganizer.ui.screen.RecycleBinScreen
+import com.example.imageorganizer.ui.screen.RecordsScreen
 import com.example.imageorganizer.ui.screen.SettingsScreen
 import com.example.imageorganizer.ui.screen.ToolsScreen
 
@@ -77,7 +80,8 @@ fun AppNavigation() {
     Scaffold(
         bottomBar = {
             if (currentRoute != "detail/{uri}" && currentRoute != "recyclebin" &&
-                currentRoute != "ocr" && currentRoute != "extract" && currentRoute != "settings") {
+                currentRoute != "ocr" && currentRoute != "extract" && currentRoute != "settings" &&
+                currentRoute != "records" && currentRoute != "deleterecords" && currentRoute != "extractrecords") {
                 NavigationBar {
                     navItems.forEach { item ->
                         NavigationBarItem(
@@ -125,7 +129,8 @@ fun AppNavigation() {
                     onOpenRecycleBin = { navController.navigate("recyclebin") },
                     onOpenSettings = { navController.navigate("settings") },
                     onOpenOcr = { navController.navigate("ocr") },
-                    onOpenExtract = { navController.navigate("extract") }
+                    onOpenExtract = { navController.navigate("extract") },
+                    onOpenRecords = { navController.navigate("records") }
                 )
             }
             composable("ocr") {
@@ -136,6 +141,19 @@ fun AppNavigation() {
             }
             composable("recyclebin") {
                 RecycleBinScreen(onBack = { navController.popBackStack() })
+            }
+            composable("records") {
+                RecordsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenDeleteRecords = { navController.navigate("deleterecords") },
+                    onOpenExtractRecords = { navController.navigate("extractrecords") }
+                )
+            }
+            composable("deleterecords") {
+                DeleteRecordsScreen(onBack = { navController.popBackStack() })
+            }
+            composable("extractrecords") {
+                ExtractRecordsScreen(onBack = { navController.popBackStack() })
             }
             composable("settings") {
                 SettingsScreen(onBack = { navController.popBackStack() })

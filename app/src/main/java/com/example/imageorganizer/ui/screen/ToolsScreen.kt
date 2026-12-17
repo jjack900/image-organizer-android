@@ -22,7 +22,8 @@ fun ToolsScreen(
     onOpenRecycleBin: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenOcr: () -> Unit,
-    onOpenExtract: () -> Unit
+    onOpenExtract: () -> Unit,
+    onOpenRecords: () -> Unit
 ) {
     Scaffold(
         topBar = {
@@ -42,7 +43,7 @@ fun ToolsScreen(
         ) {
             FeatureCard("识别图中文字", "本地离线 OCR，中英文，可复制 / 保存 TXT", onOpenOcr)
             FeatureCard("文档提取图片", "docx / xlsx / pptx 内嵌原图，pdf 逐页转图", onOpenExtract)
-            FeatureCard("删除与提取记录", "回收站、删除记录、提取记录", onOpenRecycleBin)
+            FeatureCard("删除与提取记录", "删除记录、提取记录", onOpenRecords)
             FeatureCard("设置", "版本信息与检查更新", onOpenSettings)
         }
     }
