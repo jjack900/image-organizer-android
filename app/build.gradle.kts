@@ -69,9 +69,11 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.6.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // 离线 OCR：PP-OCRv4 ONNX 模型（随 assets 内置）+ ONNX Runtime Mobile
-    // 用 mobile 版而非完整版：原生库 3.6MB(arm64) vs 34.6MB，模型只需 opset 12 基础算子
-    implementation("com.microsoft.onnxruntime:onnxruntime-mobile:1.18.0")
+    // 离线 OCR：PP-OCRv4 ONNX 模型（随 assets 内置）+ ONNX Runtime 完整版
+    // 必须用完整版：mobile 精简版只支持 ORT 格式，加载标准 .onnx 会报
+    // "ONNX format model is not supported in this build"；且缺 FusedConv/QuickGelu 等算子。
+    // 完整版与 mobile 同为 ai.onnxruntime 包、API 一致，代码零改动。
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
