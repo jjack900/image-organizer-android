@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.rememberAsyncImagePainter
 import com.example.imageorganizer.data.OcrEngine
+import com.example.imageorganizer.model.ImageItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,9 +61,12 @@ fun OcrScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var imageUri by remember { mutableStateOf<Uri?>(null) }
-    var resultText by remember { mutableStateOf("") }
+    // 用显式 state 引用：ActivityResult 保存回调可能捕获旧 lambda，读 .value 保证拿到编辑后的最新文字
+    val resultTextState = remember { mutableStateOf("") }
+    var resultText by resultTextState
     var recognizing by remember { mutableStateOf(false) }
     var saveDialog by remember { mutableStateOf(false) }
+    var showViewer by remember { mutableStateOf(false) }
 
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -73,7 +79,7 @@ fun OcrScreen(onBack: () -> Unit) {
             scope.launch(Dispatchers.IO) {
                 try {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(resultText.toByteArray(Charsets.UTF_8))
+                        out.write(resultTextState.value.toByteArray(Charsets.UTF_8))
                     }
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, "已保存 TXT", Toast.LENGTH_SHORT).show()
@@ -145,16 +151,22 @@ fun OcrScreen(onBack: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp),
+                        .heightIn(max = 280.dp)
+                        .clickable { showViewer = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
                         painter = rememberAsyncImagePainter(uri),
-                        contentDescription = "待识别图片",
+                        contentDescription = "待识别图片（点击放大）",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                Text(
+                    "点击图片可全屏放大，双指缩放核对文字",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Button(onClick = { runOcr() }, enabled = !recognizing, modifier = Modifier.fillMaxWidth()) {
                     Text(if (recognizing) "识别中…" else "开始识别")
                 }
@@ -169,15 +181,40 @@ fun OcrScreen(onBack: () -> Unit) {
             }
 
             if (resultText.isNotBlank()) {
-                Text("识别结果", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    resultText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
+                Text("识别结果（可直接修改）", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = resultText,
+                    onValueChange = { resultText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 8,
+                    label = { Text("识别文字") },
+                    supportingText = {
+                        Text("可直接编辑校正；复制/保存会使用修改后的文字 · ${resultText.length} 字")
+                    }
                 )
             }
+        }
+    }
+
+    // 全屏放大查看：双击放大、双指缩放、拖动平移（复用图片页的 ImageViewerDialog）
+    if (showViewer) {
+        imageUri?.let { uri ->
+            ImageViewerDialog(
+                images = listOf(
+                    ImageItem(
+                        id = 0L,
+                        uri = uri,
+                        displayName = "待识别图片",
+                        size = 0L,
+                        width = 0,
+                        height = 0,
+                        dateAdded = 0L,
+                        bucket = ""
+                    )
+                ),
+                startIndex = 0,
+                onDismiss = { showViewer = false }
+            )
         }
     }
 
@@ -185,7 +222,7 @@ fun OcrScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { saveDialog = false },
             title = { Text("保存为 TXT") },
-            text = { Text("选择保存位置，文件名可自定义") },
+            text = { Text("选择保存位置，文件名可自定义；内容为你修改后的文字") },
             confirmButton = {
                 TextButton(onClick = {
                     saveDialog = false
