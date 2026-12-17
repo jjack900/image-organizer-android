@@ -16,6 +16,11 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "0.1.$buildNumber-standard"
+
+        // ONNX Runtime 只包含手机主流 ABI，避免 APK 塞入 x86 等无用原生库
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildFeatures {
@@ -64,8 +69,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.6.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // ML Kit 离线 OCR：bundled 中文模型（含英文），模型打包进 APK，国内无需 Play 服务。
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    // 离线 OCR：PP-OCRv4 ONNX 模型（随 assets 内置）+ ONNX Runtime
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
