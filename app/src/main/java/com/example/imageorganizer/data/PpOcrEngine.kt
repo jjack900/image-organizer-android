@@ -307,21 +307,31 @@ object PpOcrEngine {
         return FloatArray(0)
     }
 
-    /** 按最长边等比缩小，避免超大图直接解码 OOM。 */
+    /**
+     * 按最长边等比缩小，避免超大图直接解码 OOM。
+     *
+     * 注意：相册/微信等来源的 content:// Uri，其流可能不支持 seek/mark-reset，
+     * 直接用 BitmapFactory.decodeStream 会返回 null（预览能显示但 OCR 报「无法读取图片」）。
+     * 另外 GetContent 的临时授权用完一次流后可能失效，开两次流第二次会失败。
+     * 因此这里一次把 Uri 读进内存字节，再用 decodeByteArray 读取 bounds 和解码。
+     */
     private fun decodeScaled(context: Context, uri: Uri, maxSide: Int): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, bounds)
+        val bytes = try {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: Exception) {
+            null
         } ?: return null
+        if (bytes.isEmpty()) return null
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sample = 1
         val longest = max(bounds.outWidth, bounds.outHeight)
         while (longest / (sample * 2) >= maxSide) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, opts)
-        } ?: return null
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
 
         val longestAfter = max(bmp.width, bmp.height)
         if (longestAfter > maxSide) {
