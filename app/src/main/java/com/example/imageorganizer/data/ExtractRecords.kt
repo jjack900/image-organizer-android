@@ -54,4 +54,9 @@ object ExtractRecords {
         }
         prefs(context).edit().putString(KEY, arr.toString()).commit()
     }
+
+    /** 清空全部提取记录（不影响已提取出的图片文件）。 */
+    fun clear(context: Context) {
+        prefs(context).edit().putString(KEY, "[]").commit()
+    }
 }
