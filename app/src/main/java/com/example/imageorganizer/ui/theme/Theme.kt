@@ -1,43 +1,62 @@
 package com.example.imageorganizer.ui.theme
 
-import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = BrandBlueOnDark,
+    onPrimary = InkDark,
+    primaryContainer = BrandBlueDark,
+    onPrimaryContainer = InkDark,
+    secondary = MutedDark,
+    onSecondary = InkDark,
+    secondaryContainer = SurfaceDark,
+    onSecondaryContainer = InkDark,
+    tertiary = SuccessGreen,
+    background = CanvasDark,
+    onBackground = InkDark,
+    surface = SurfaceDark,
+    onSurface = InkDark,
+    surfaceVariant = CanvasDark,
+    onSurfaceVariant = MutedDark,
+    outline = BorderDark,
+    error = DangerRed,
+    onError = Color.White
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
+    primary = BrandBlue,
+    onPrimary = Color.White,
+    primaryContainer = BrandBlueLight,
+    onPrimaryContainer = BrandBlueDark,
+    secondary = MutedLight,
+    onSecondary = Color.White,
+    secondaryContainer = CanvasLight,
+    onSecondaryContainer = InkLight,
+    tertiary = SuccessGreen,
+    background = CanvasLight,
+    onBackground = InkLight,
+    surface = SurfaceLight,
+    onSurface = InkLight,
+    surfaceVariant = CanvasLight,
+    onSurfaceVariant = MutedLight,
+    outline = BorderLight,
+    error = DangerRed,
+    onError = Color.White
 )
 
 @Composable
 fun ImageOrganizerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    // 默认关闭动态取色，保持品牌蓝在不同手机上一致（设置页暂无动态取色开关）。
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
+    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
