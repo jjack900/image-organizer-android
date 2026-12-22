@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun OrganizeScreen(
     onOpenRecycleBin: () -> Unit,
+    onOpenDateArchive: () -> Unit,
     onOpenSelected: () -> Unit
 ) {
     val context = LocalContext.current
@@ -45,8 +46,8 @@ fun OrganizeScreen(
             modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            FeatureCard("按日期归档", "按年/月复制到目标文件夹", coming)
-            FeatureCard("按勾选整理", "勾选图片复制或移动到指定文件夹", onOpenSelected)
+            FeatureCard("按日期归档", "按年份/月份归档到目标文件夹", onOpenDateArchive)
+            FeatureCard("按勾选整理", "可筛选起止日期，勾选图片复制或移动", onOpenSelected)
             FeatureCard("相册分类", "家庭/风景/旅游/工作/截图/票据/证照", coming)
         }
     }

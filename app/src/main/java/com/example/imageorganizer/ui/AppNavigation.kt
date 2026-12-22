@@ -54,6 +54,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.imageorganizer.data.UpdateChecker
 import com.example.imageorganizer.data.UpdateChecker.UpdateInfo
 import com.example.imageorganizer.ui.screen.CompareScreen
+import com.example.imageorganizer.ui.screen.DateArchiveScreen
 import com.example.imageorganizer.ui.screen.DeleteRecordsScreen
 import com.example.imageorganizer.ui.screen.ExtractRecordsScreen
 import com.example.imageorganizer.ui.screen.ExtractScreen
@@ -99,7 +100,7 @@ fun AppNavigation() {
             if (currentRoute != "detail/{uri}" && currentRoute != "recyclebin" &&
                 currentRoute != "ocr" && currentRoute != "extract" && currentRoute != "settings" &&
                 currentRoute != "deleterecords" && currentRoute != "extractrecords" &&
-                currentRoute != "organize_selected") {
+                currentRoute != "organize_selected" && currentRoute != "organize_date") {
                 // 胶囊式悬浮底栏（Material 3 × Ardot Mobile System）
                 Box(
                     modifier = Modifier
@@ -178,8 +179,12 @@ fun AppNavigation() {
             composable("organize") {
                 OrganizeScreen(
                     onOpenRecycleBin = { navController.navigate("recyclebin") },
+                    onOpenDateArchive = { navController.navigate("organize_date") },
                     onOpenSelected = { navController.navigate("organize_selected") }
                 )
+            }
+            composable("organize_date") {
+                DateArchiveScreen(onBack = { navController.popBackStack() })
             }
             composable("organize_selected") {
                 OrganizeSelectedScreen(onBack = { navController.popBackStack() })

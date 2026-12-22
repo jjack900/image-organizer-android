@@ -48,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +73,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 按勾选整理：勾选图片 -> SAF 选目标目录 + 自定义子文件夹名 -> 复制或移动。
+ * 按勾选整理：可选起止日期过滤 -> 勾选图片 -> SAF 选目标目录 + 自定义子文件夹名 -> 复制或移动。
  * 移动 = 复制到目标文件夹后，经系统确认把原图从相册移除（不是移入 App 回收站）。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -82,8 +83,12 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("organize_settings", Context.MODE_PRIVATE) }
 
-    val images = remember { mutableStateListOf<ImageItem>() }
+    val allImages = remember { mutableStateListOf<ImageItem>() }
     val selected = remember { mutableStateListOf<Long>() }
+    var dateRange by remember { mutableStateOf(loadDateRangeFilter(prefs)) }
+    val images by remember(dateRange) {
+        derivedStateOf { allImages.filter { matchesDateRange(it.dateAdded, dateRange) } }
+    }
     var targetTree by remember {
         mutableStateOf(prefs.getString("target_tree", null)?.let { Uri.parse(it) })
     }
@@ -128,7 +133,7 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
         }
         if (outcome.success > 0) {
             val ids = (if (moved) deleteTargets else lastChosen).map { it.id }.toSet()
-            images.removeAll { it.id in ids }
+            allImages.removeAll { it.id in ids }
             selected.clear()
             Toast.makeText(context, "已整理 ${outcome.success} 张", Toast.LENGTH_SHORT).show()
         }
@@ -159,8 +164,13 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
         val loaded = withContext(Dispatchers.IO) {
             ImageRepository.loadImages(context).filterNot { it.uri.toString() in excluded }
         }
-        images.clear()
-        images.addAll(loaded)
+        allImages.clear()
+        allImages.addAll(loaded)
+    }
+
+    LaunchedEffect(dateRange) {
+        val visibleIds = images.map { it.id }.toSet()
+        selected.removeAll { it !in visibleIds }
     }
 
     fun runOrganize() {
@@ -278,6 +288,15 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                     label = { Text("新建文件夹名（默认：相册）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                )
+                DateRangeFilter(
+                    state = dateRange,
+                    onChange = {
+                        dateRange = it
+                        saveDateRangeFilter(prefs, it)
+                    },
+                    matchedCount = images.size,
+                    totalCount = allImages.size
                 )
                 if (busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
