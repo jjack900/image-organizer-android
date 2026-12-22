@@ -45,6 +45,7 @@ import com.example.imageorganizer.ui.screen.ImageDetailScreen
 import com.example.imageorganizer.ui.screen.ImagesScreen
 import com.example.imageorganizer.ui.screen.OcrScreen
 import com.example.imageorganizer.ui.screen.OrganizeScreen
+import com.example.imageorganizer.ui.screen.OrganizeSelectedScreen
 import com.example.imageorganizer.ui.screen.RecycleBinScreen
 import com.example.imageorganizer.ui.screen.RecordsScreen
 import com.example.imageorganizer.ui.screen.SettingsScreen
@@ -81,7 +82,8 @@ fun AppNavigation() {
         bottomBar = {
             if (currentRoute != "detail/{uri}" && currentRoute != "recyclebin" &&
                 currentRoute != "ocr" && currentRoute != "extract" && currentRoute != "settings" &&
-                currentRoute != "records" && currentRoute != "deleterecords" && currentRoute != "extractrecords") {
+                currentRoute != "deleterecords" && currentRoute != "extractrecords" &&
+                currentRoute != "organize_selected") {
                 NavigationBar {
                     navItems.forEach { item ->
                         NavigationBarItem(
@@ -122,7 +124,13 @@ fun AppNavigation() {
                 CompareScreen(onOpenRecycleBin = { navController.navigate("recyclebin") })
             }
             composable("organize") {
-                OrganizeScreen(onOpenRecycleBin = { navController.navigate("recyclebin") })
+                OrganizeScreen(
+                    onOpenRecycleBin = { navController.navigate("recyclebin") },
+                    onOpenSelected = { navController.navigate("organize_selected") }
+                )
+            }
+            composable("organize_selected") {
+                OrganizeSelectedScreen(onBack = { navController.popBackStack() })
             }
             composable("tools") {
                 ToolsScreen(
