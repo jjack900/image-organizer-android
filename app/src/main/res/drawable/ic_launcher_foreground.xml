@@ -4,6 +4,9 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- 整体放大 1.18 倍并居中，避免桌面图标显得过小 -->
+    <group android:scaleX="1.18" android:scaleY="1.18"
+        android:translateX="-10.7" android:translateY="-6.8">
     <!-- 相册背板：微微后倾，表现「打开」 -->
     <group android:rotation="-7" android:pivotX="32.5" android:pivotY="44.1">
         <path android:fillColor="#FFFFFF" android:fillAlpha="0.18"
@@ -42,5 +45,6 @@
             android:strokeLineCap="round" android:strokeLineJoin="round"
             android:pathData="M62.7,43.3L67.2,38.3L70.1,41.2L72.6,38.7L75.0,41.6" />
         <path android:fillColor="#3F6FB5" android:pathData="M73.0,35.4m-1.2,0a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0" />
+    </group>
     </group>
 </vector>

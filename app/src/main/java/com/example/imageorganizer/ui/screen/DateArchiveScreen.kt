@@ -1,8 +1,10 @@
 package com.example.imageorganizer.ui.screen
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -56,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +89,7 @@ fun DateArchiveScreen(onBack: () -> Unit) {
 
     val allImages = remember { mutableStateListOf<ImageItem>() }
     val selected = remember { mutableStateListOf<Long>() }
+    var useGallery by remember { mutableStateOf(prefs.getBoolean("use_gallery", true)) }
     var targetTree by remember {
         mutableStateOf(prefs.getString("target_tree", null)?.let { Uri.parse(it) })
     }
@@ -123,8 +127,12 @@ fun DateArchiveScreen(onBack: () -> Unit) {
                 )
             } catch (_: Exception) {
             }
+            useGallery = false
             targetTree = uri
-            prefs.edit().putString("target_tree", uri.toString()).apply()
+            prefs.edit()
+                .putString("target_tree", uri.toString())
+                .putBoolean("use_gallery", false)
+                .apply()
             message = ""
         }
     }
@@ -183,20 +191,20 @@ fun DateArchiveScreen(onBack: () -> Unit) {
     }
 
     fun runArchive() {
-        val tree = targetTree ?: return
+        val tree = if (useGallery) null else targetTree
+        if (!useGallery && tree == null) return
         val chosen = visibleImages.filter { it.id in selected }
         if (chosen.isEmpty() || busy) return
         busy = true
         message = "正在按年/月归档 ${chosen.size} 张…"
+        val archiveMode = if (mode == 0) OrganizeHelper.Mode.COPY else OrganizeHelper.Mode.MOVE
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                OrganizeHelper.organizeByDate(
-                    context,
-                    chosen,
-                    tree,
-                    if (mode == 0) OrganizeHelper.Mode.COPY else OrganizeHelper.Mode.MOVE,
-                    rootFolder
-                )
+                if (useGallery) {
+                    OrganizeHelper.organizeByDateToGallery(context, chosen, archiveMode, rootFolder)
+                } else {
+                    OrganizeHelper.organizeByDate(context, chosen, tree!!, archiveMode, rootFolder)
+                }
             }
             lastOutcome = result
             if (mode != 1 || result.error != null || result.movedUris.isEmpty()) {
@@ -233,6 +241,24 @@ fun DateArchiveScreen(onBack: () -> Unit) {
         }
     }
 
+    val requestWrite = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) runArchive()
+        else message = "Android 9 及以下需要存储写入权限才能保存到系统相册"
+    }
+
+    fun requestArchive() {
+        if (useGallery && Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestWrite.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            runArchive()
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -264,15 +290,32 @@ fun DateArchiveScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = if (targetTree == null) "目标位置：未选择" else "目标位置：已授权",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pickDir.launch(null) }) {
-                        Text(if (targetTree == null) "选择目录" else "更换目录")
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (useGallery) {
+                            "目标位置：手机系统相册（Pictures/${rootFolder.ifBlank { "按日期归档" }}/年份/月份）"
+                        } else {
+                            "目标位置：自选目录（已授权）"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { pickDir.launch(null) }) {
+                            Text(if (useGallery) "选择其他目录" else "更换目录")
+                        }
+                        if (!useGallery) {
+                            TextButton(onClick = {
+                                useGallery = true
+                                prefs.edit().putBoolean("use_gallery", true).apply()
+                                message = ""
+                            }) {
+                                Text("恢复系统相册")
+                            }
+                        }
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = mode == 0,
                         onClick = { mode = 0 },
@@ -304,7 +347,7 @@ fun DateArchiveScreen(onBack: () -> Unit) {
                     totalCount = allImages.size
                 )
                 Text(
-                    "目标结构：目标目录 / ${rootFolder.ifBlank { "按日期归档" }} / 年份 / 月份 / 图片，例如 2025/09/IMG_001.jpg",
+                    "归档结构：${if (useGallery) "Pictures/" else "目标目录/"}${rootFolder.ifBlank { "按日期归档" }} / 年份 / 月份 / 图片，例如 2025/09/IMG_001.jpg",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -406,7 +449,7 @@ fun DateArchiveScreen(onBack: () -> Unit) {
                     )
                     Button(
                         onClick = { confirm = true },
-                        enabled = targetTree != null && selected.isNotEmpty() && !busy,
+                        enabled = (useGallery || targetTree != null) && selected.isNotEmpty() && !busy,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(if (selected.isEmpty()) "请先勾选图片" else "开始归档（${selected.size} 张）")
@@ -423,14 +466,15 @@ fun DateArchiveScreen(onBack: () -> Unit) {
             text = {
                 Text(
                     "将 ${selected.size} 张图片${if (mode == 0) "复制" else "移动"}到" +
-                        "「${rootFolder.ifBlank { "按日期归档" }} / 年份 / 月份」目录？\n\n" +
+                        (if (useGallery) "系统相册「Pictures/${rootFolder.ifBlank { "按日期归档" }} / 年份 / 月份」" else "「${rootFolder.ifBlank { "按日期归档" }} / 年份 / 月份」") +
+                        "目录？\n\n" +
                         (if (mode == 1) "复制成功后会弹系统确认框，确认后原图从相册移除。" else "原图会保留在相册。")
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    runArchive()
+                    requestArchive()
                 }) { Text("开始") }
             },
             dismissButton = {

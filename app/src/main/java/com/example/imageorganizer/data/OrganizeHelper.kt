@@ -1,10 +1,16 @@
 package com.example.imageorganizer.data
 
 import android.content.ContentResolver
+import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import com.example.imageorganizer.model.ImageItem
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -143,6 +149,161 @@ object OrganizeHelper {
         val dt = Instant.ofEpochSecond(dateAddedSec).atZone(ZoneId.systemDefault())
         val month = String.format(Locale.US, "%02d", dt.monthValue)
         return dt.year.toString() to month
+    }
+
+    /**
+     * 默认目标：手机系统相册（Pictures/<子文件夹>），Android 10+ 通过 MediaStore 写入，
+     * 无需 SAF 授权，写入后系统相册立即能看到；Android 9 及以下写公共 Pictures 并触发媒体扫描。
+     */
+    fun organizeToGallery(
+        context: Context,
+        images: List<ImageItem>,
+        mode: Mode,
+        folderName: String
+    ): Result {
+        val folder = sanitizeFolder(folderName)
+        val relativeDir = "${Environment.DIRECTORY_PICTURES}/$folder"
+        val used = existingGalleryNames(context.contentResolver, relativeDir)
+        var success = 0
+        var failed = 0
+        val movedUris = ArrayList<Uri>()
+        for (image in images) {
+            val name = uniqueName(sanitize(image.displayName), used)
+            if (copyToGallery(context, image, relativeDir, name)) {
+                used.add(name)
+                success++
+                if (mode == Mode.MOVE) movedUris.add(image.uri)
+            } else {
+                failed++
+            }
+        }
+        return Result(success, failed, folder, movedUris = movedUris)
+    }
+
+    /** 默认目标：系统相册下按「Pictures/归档根文件夹/年份/月份/图片」归档。 */
+    fun organizeByDateToGallery(
+        context: Context,
+        images: List<ImageItem>,
+        mode: Mode,
+        rootFolderName: String = "按日期归档"
+    ): Result {
+        val folder = sanitizeFolder(rootFolderName)
+        val usedByDir = HashMap<String, MutableSet<String>>()
+        val usedFolders = LinkedHashSet<String>()
+        var success = 0
+        var failed = 0
+        val movedUris = ArrayList<Uri>()
+        for (image in images) {
+            val (year, month) = yearMonthOf(image.dateAdded)
+            val relativeDir = "${Environment.DIRECTORY_PICTURES}/$folder/$year/$month"
+            try {
+                val used = usedByDir.getOrPut(relativeDir) {
+                    existingGalleryNames(context.contentResolver, relativeDir)
+                }
+                val name = uniqueName(sanitize(image.displayName), used)
+                if (copyToGallery(context, image, relativeDir, name)) {
+                    used.add(name)
+                    success++
+                    usedFolders.add("$year/$month")
+                    if (mode == Mode.MOVE) movedUris.add(image.uri)
+                } else {
+                    failed++
+                }
+            } catch (_: Exception) {
+                failed++
+            }
+        }
+        return Result(
+            success = success,
+            failed = failed,
+            folderName = folder,
+            movedUris = movedUris,
+            folders = usedFolders.toList()
+        )
+    }
+
+    private fun copyToGallery(
+        context: Context,
+        image: ImageItem,
+        relativeDir: String,
+        name: String
+    ): Boolean {
+        val resolver = context.contentResolver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, mimeFor(name))
+                put(MediaStore.Images.Media.RELATIVE_PATH, relativeDir)
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val uri = try {
+                resolver.insert(collection, values)
+            } catch (_: Exception) {
+                null
+            } ?: return false
+            return try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    resolver.openInputStream(image.uri)?.use { input ->
+                        input.copyTo(out, 64 * 1024)
+                    } ?: throw IllegalStateException("无法读取原图")
+                } ?: throw IllegalStateException("无法写入目标文件")
+                val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+                true
+            } catch (_: Exception) {
+                try {
+                    resolver.delete(uri, null, null)
+                } catch (_: Exception) {
+                }
+                false
+            }
+        } else {
+            return try {
+                val sub = relativeDir.substringAfter(Environment.DIRECTORY_PICTURES + "/")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), sub)
+                if (!dir.exists() && !dir.mkdirs()) return false
+                val target = File(dir, name)
+                resolver.openInputStream(image.uri)?.use { input ->
+                    target.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+                } ?: return false
+                MediaScannerConnection.scanFile(
+                    context, arrayOf(target.absolutePath), arrayOf(mimeFor(name)), null
+                )
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun existingGalleryNames(resolver: ContentResolver, relativeDir: String): MutableSet<String> {
+        val names = HashSet<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                resolver.query(
+                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                    arrayOf(MediaStore.Images.Media.DISPLAY_NAME),
+                    "${MediaStore.Images.Media.RELATIVE_PATH} = ?",
+                    arrayOf("$relativeDir/"),
+                    null
+                )?.use { c ->
+                    val col = c.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                    if (col >= 0) {
+                        while (c.moveToNext()) c.getString(col)?.let { names.add(it) }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        } else {
+            try {
+                val sub = relativeDir.substringAfter(Environment.DIRECTORY_PICTURES + "/")
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), sub)
+                    .listFiles()?.forEach { names.add(it.name) }
+            } catch (_: Exception) {
+            }
+        }
+        return names
     }
 
     private fun copyOne(

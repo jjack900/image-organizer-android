@@ -1,8 +1,10 @@
 package com.example.imageorganizer.ui.screen
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -47,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -89,6 +92,7 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
     val images by remember(dateRange) {
         derivedStateOf { allImages.filter { matchesDateRange(it.dateAdded, dateRange) } }
     }
+    var useGallery by remember { mutableStateOf(prefs.getBoolean("use_gallery", true)) }
     var targetTree by remember {
         mutableStateOf(prefs.getString("target_tree", null)?.let { Uri.parse(it) })
     }
@@ -117,8 +121,12 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                 )
             } catch (_: Exception) {
             }
+            useGallery = false
             targetTree = uri
-            prefs.edit().putString("target_tree", uri.toString()).apply()
+            prefs.edit()
+                .putString("target_tree", uri.toString())
+                .putBoolean("use_gallery", false)
+                .apply()
             message = ""
         }
     }
@@ -174,21 +182,21 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
     }
 
     fun runOrganize() {
-        val tree = targetTree ?: return
+        val tree = if (useGallery) null else targetTree
+        if (!useGallery && tree == null) return
         val chosen = images.filter { it.id in selected }
         if (chosen.isEmpty() || busy) return
         busy = true
         lastChosen = chosen
         message = "正在整理 ${chosen.size} 张…"
+        val organizeMode = if (mode == 0) OrganizeHelper.Mode.COPY else OrganizeHelper.Mode.MOVE
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                OrganizeHelper.organize(
-                    context,
-                    chosen,
-                    tree,
-                    if (mode == 0) OrganizeHelper.Mode.COPY else OrganizeHelper.Mode.MOVE,
-                    folderName
-                )
+                if (useGallery) {
+                    OrganizeHelper.organizeToGallery(context, chosen, organizeMode, folderName)
+                } else {
+                    OrganizeHelper.organize(context, chosen, tree!!, organizeMode, folderName)
+                }
             }
             lastOutcome = result
             if (mode != 1 || result.error != null || result.movedUris.isEmpty()) {
@@ -226,6 +234,24 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
         }
     }
 
+    val requestWrite = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) runOrganize()
+        else message = "Android 9 及以下需要存储写入权限才能保存到系统相册"
+    }
+
+    fun requestOrganize() {
+        if (useGallery && Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestWrite.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            runOrganize()
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -259,15 +285,32 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = if (targetTree == null) "目标位置：未选择" else "目标位置：已授权",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pickDir.launch(null) }) {
-                        Text(if (targetTree == null) "选择目录" else "更换目录")
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (useGallery) {
+                            "目标位置：手机系统相册（Pictures/${folderName.ifBlank { "相册" }}）"
+                        } else {
+                            "目标位置：自选目录（已授权）"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { pickDir.launch(null) }) {
+                            Text(if (useGallery) "选择其他目录" else "更换目录")
+                        }
+                        if (!useGallery) {
+                            TextButton(onClick = {
+                                useGallery = true
+                                prefs.edit().putBoolean("use_gallery", true).apply()
+                                message = ""
+                            }) {
+                                Text("恢复系统相册")
+                            }
+                        }
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = mode == 0,
                         onClick = { mode = 0 },
@@ -361,7 +404,7 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                     )
                     Button(
                         onClick = { confirm = true },
-                        enabled = targetTree != null && selected.isNotEmpty() && !busy,
+                        enabled = (useGallery || targetTree != null) && selected.isNotEmpty() && !busy,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -380,14 +423,15 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
             text = {
                 Text(
                     "将 ${selected.size} 张图片${if (mode == 0) "复制" else "移动"}到" +
-                        "「${folderName.ifBlank { "相册" }}」文件夹？\n\n" +
+                        (if (useGallery) "系统相册「Pictures/${folderName.ifBlank { "相册" }}」" else "「${folderName.ifBlank { "相册" }}」文件夹") +
+                        "？\n\n" +
                         (if (mode == 1) "复制成功后会弹系统确认框，确认后原图从相册移除。" else "原图会保留在相册。")
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    runOrganize()
+                    requestOrganize()
                 }) { Text("开始") }
             },
             dismissButton = {
