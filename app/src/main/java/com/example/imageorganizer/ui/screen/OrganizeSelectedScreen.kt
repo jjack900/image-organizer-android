@@ -1,11 +1,16 @@
 package com.example.imageorganizer.ui.screen
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.IntentSenderRequest
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -35,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +62,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.imageorganizer.data.DeleteRecords
 import com.example.imageorganizer.data.ImageRepository
 import com.example.imageorganizer.data.OrganizeHelper
 import com.example.imageorganizer.data.RecycleBin
@@ -65,8 +72,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 按勾选整理：勾选图片 -> SAF 选目标目录 -> 复制或移动。
- * 移动 = 先复制到目标目录，成功后把原图移入 App 回收站（可恢复），不做永久删除。
+ * 按勾选整理：勾选图片 -> SAF 选目标目录 + 自定义子文件夹名 -> 复制或移动。
+ * 移动 = 复制到目标文件夹后，经系统确认把原图从相册移除（不是移入 App 回收站）。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -80,11 +87,19 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
     var targetTree by remember {
         mutableStateOf(prefs.getString("target_tree", null)?.let { Uri.parse(it) })
     }
+    var folderName by remember {
+        mutableStateOf(prefs.getString("folder_name", "相册") ?: "相册")
+    }
     var mode by remember { mutableStateOf(0) } // 0=复制, 1=移动
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
+
+    // 移动确认期间暂存的状态
+    var lastOutcome by remember { mutableStateOf<OrganizeHelper.Result?>(null) }
+    var lastChosen by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
+    var deleteTargets by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
 
     val pickDir = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -103,6 +118,42 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
         }
     }
 
+    fun finalizeOrganize(moved: Boolean) {
+        val outcome = lastOutcome ?: return
+        busy = false
+        message = when {
+            outcome.error != null -> "整理失败：${outcome.error}"
+            moved -> "已移动 ${outcome.success} 张到「${outcome.folderName}」，原图已从相册移除（失败 ${outcome.failed} 张）"
+            else -> "已复制 ${outcome.success} 张到「${outcome.folderName}」（失败 ${outcome.failed} 张）"
+        }
+        if (outcome.success > 0) {
+            val ids = (if (moved) deleteTargets else lastChosen).map { it.id }.toSet()
+            images.removeAll { it.id in ids }
+            selected.clear()
+            Toast.makeText(context, "已整理 ${outcome.success} 张", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val deleteLauncher: ActivityResultLauncher<IntentSenderRequest> =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.StartIntentSenderForResult()
+        ) { result ->
+            if (deleteTargets.isEmpty()) return@rememberLauncherForActivityResult
+            if (result.resultCode == Activity.RESULT_OK) {
+                deleteTargets.forEach {
+                    DeleteRecords.addMoved(
+                        context, it.displayName, it.size, it.uri.toString(), folderName
+                    )
+                }
+                finalizeOrganize(moved = true)
+            } else {
+                busy = false
+                message = "已复制 ${lastOutcome?.success ?: 0} 张；取消了删除确认，原图仍在相册"
+                selected.clear()
+            }
+            deleteTargets = emptyList()
+        }
+
     LaunchedEffect(Unit) {
         val excluded = withContext(Dispatchers.IO) { RecycleBin.allUriStrings(context) }
         val loaded = withContext(Dispatchers.IO) {
@@ -117,6 +168,7 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
         val chosen = images.filter { it.id in selected }
         if (chosen.isEmpty() || busy) return
         busy = true
+        lastChosen = chosen
         message = "正在整理 ${chosen.size} 张…"
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -124,20 +176,42 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                     context,
                     chosen,
                     tree,
-                    if (mode == 0) OrganizeHelper.Mode.COPY else OrganizeHelper.Mode.MOVE
+                    if (mode == 0) OrganizeHelper.Mode.COPY else OrganizeHelper.Mode.MOVE,
+                    folderName
                 )
             }
-            busy = false
-            message = if (result.error != null) {
-                "整理失败：${result.error}"
-            } else {
-                "完成：成功 ${result.success} 张，失败 ${result.failed} 张\n文件夹：${result.folderName}"
+            lastOutcome = result
+            if (mode != 1 || result.error != null || result.movedUris.isEmpty()) {
+                withContext(Dispatchers.Main) { finalizeOrganize(moved = false) }
+                return@launch
             }
-            if (result.success > 0) {
-                val ids = chosen.map { it.id }.toSet()
-                images.removeAll { it.id in ids }
-                selected.clear()
-                Toast.makeText(context, "已整理 ${result.success} 张", Toast.LENGTH_SHORT).show()
+
+            // 移动：复制已成功，弹一次系统确认框删除原图
+            deleteTargets = chosen.filter { it.uri in result.movedUris.toSet() }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pending = try {
+                    MediaStore.createDeleteRequest(context.contentResolver, result.movedUris)
+                } catch (e: Exception) {
+                    null
+                }
+                if (pending != null) {
+                    withContext(Dispatchers.Main) {
+                        deleteLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                    }
+                    return@launch
+                }
+            }
+            result.movedUris.forEach { uri ->
+                try {
+                    context.contentResolver.delete(uri, null, null)
+                } catch (_: Exception) {
+                }
+            }
+            withContext(Dispatchers.Main) {
+                deleteTargets.forEach {
+                    DeleteRecords.addMoved(context, it.displayName, it.size, it.uri.toString(), folderName)
+                }
+                finalizeOrganize(moved = true)
             }
         }
     }
@@ -176,13 +250,13 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = if (targetTree == null) "目标文件夹：未选择" else "目标文件夹：已授权（自动新建子文件夹）",
+                    text = if (targetTree == null) "目标位置：未选择" else "目标位置：已授权",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { pickDir.launch(null) }) {
-                        Text(if (targetTree == null) "选择目标文件夹" else "更换文件夹")
+                        Text(if (targetTree == null) "选择目录" else "更换目录")
                     }
                     FilterChip(
                         selected = mode == 0,
@@ -192,9 +266,19 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                     FilterChip(
                         selected = mode == 1,
                         onClick = { mode = 1 },
-                        label = { Text("移动（原图进回收站）") }
+                        label = { Text("移动（原图移出相册）") }
                     )
                 }
+                OutlinedTextField(
+                    value = folderName,
+                    onValueChange = {
+                        folderName = it
+                        prefs.edit().putString("folder_name", it).apply()
+                    },
+                    label = { Text("新建文件夹名（默认：相册）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 if (busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -252,7 +336,7 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        "双击图片可放大核对；移动 = 复制后原图移入回收站，可恢复",
+                        "双击图片可放大核对；移动会在复制成功后弹系统确认框，确认后原图从相册移除（删除记录可查）",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -276,8 +360,9 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
             title = { Text("确认整理") },
             text = {
                 Text(
-                    "将 ${selected.size} 张图片${if (mode == 0) "复制" else "移动"}到目标文件夹？" +
-                        "\n\n系统会在目标目录下新建「整理_时间」子文件夹。"
+                    "将 ${selected.size} 张图片${if (mode == 0) "复制" else "移动"}到" +
+                        "「${folderName.ifBlank { "相册" }}」文件夹？\n\n" +
+                        (if (mode == 1) "复制成功后会弹系统确认框，确认后原图从相册移除。" else "原图会保留在相册。")
                 )
             },
             confirmButton = {

@@ -81,7 +81,8 @@ fun DeleteRecordsScreen(onBack: () -> Unit) {
                             Text(r.displayName, style = MaterialTheme.typography.bodyLarge)
                             Text(
                                 "${fmt.format(java.util.Date(r.time))} · ${formatSize(r.size)}" +
-                                    (if (r.permanent) " · 已永久删除" else " · 在回收站"),
+                                    (if (r.movedTo.isNotBlank()) " · 已移动到 ${r.movedTo}"
+                                    else if (r.permanent) " · 已永久删除" else " · 在回收站"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

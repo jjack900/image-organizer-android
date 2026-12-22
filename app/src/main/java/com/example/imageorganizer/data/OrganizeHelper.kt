@@ -4,8 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.example.imageorganizer.model.ImageItem
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -22,17 +20,20 @@ object OrganizeHelper {
         val success: Int,
         val failed: Int,
         val folderName: String,
-        val error: String? = null
+        val error: String? = null,
+        /** 移动模式：已成功复制、等待系统确认删除的原图 Uri */
+        val movedUris: List<Uri> = emptyList()
     )
 
     fun organize(
         context: Context,
         images: List<ImageItem>,
         treeUri: Uri,
-        mode: Mode
+        mode: Mode,
+        folderName: String
     ): Result {
         val resolver = context.contentResolver
-        val folderName = "整理_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val folder = sanitizeFolder(folderName)
         val parent = DocumentsContract.buildDocumentUriUsingTree(
             treeUri,
             DocumentsContract.getTreeDocumentId(treeUri)
@@ -42,15 +43,16 @@ object OrganizeHelper {
                 resolver,
                 parent,
                 DocumentsContract.Document.MIME_TYPE_DIR,
-                folderName
-            ) ?: return Result(0, images.size, folderName, "无法在目标目录创建子文件夹")
+                folder
+            ) ?: return Result(0, images.size, folder, "无法在目标目录创建子文件夹")
         } catch (e: Exception) {
-            return Result(0, images.size, folderName, "无法在目标目录创建子文件夹：${e.message}")
+            return Result(0, images.size, folder, "无法在目标目录创建子文件夹：${e.message}")
         }
 
         var success = 0
         var failed = 0
         val usedNames = HashSet<String>()
+        val movedUris = ArrayList<Uri>()
         for (image in images) {
             var doc: Uri? = null
             try {
@@ -66,7 +68,7 @@ object OrganizeHelper {
                 } ?: throw IllegalStateException("无法写入目标文件")
 
                 if (mode == Mode.MOVE) {
-                    RecycleBin.recycle(context, image)
+                    movedUris.add(image.uri)
                 }
                 success++
             } catch (e: Exception) {
@@ -79,7 +81,12 @@ object OrganizeHelper {
                 }
             }
         }
-        return Result(success, failed, folderName)
+        return Result(success, failed, folder, movedUris = movedUris)
+    }
+
+    private fun sanitizeFolder(name: String): String {
+        val safe = name.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return if (safe.isEmpty()) "相册" else safe
     }
 
     private fun sanitize(name: String): String {

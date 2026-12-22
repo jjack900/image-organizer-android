@@ -9,7 +9,8 @@ data class DeleteRecord(
     val size: Long,
     val uriString: String,
     val time: Long,
-    val permanent: Boolean
+    val permanent: Boolean,
+    val movedTo: String = ""
 )
 
 /**
@@ -35,7 +36,8 @@ object DeleteRecords {
                     size = o.optLong("size"),
                     uriString = o.optString("uri"),
                     time = o.optLong("time"),
-                    permanent = o.optBoolean("perm", false)
+                    permanent = o.optBoolean("perm", false),
+                    movedTo = o.optString("moved", "")
                 )
             }
         } catch (e: Exception) {
@@ -52,6 +54,7 @@ object DeleteRecords {
                 put("uri", r.uriString)
                 put("time", r.time)
                 put("perm", r.permanent)
+                put("moved", r.movedTo)
             }
             arr.put(o)
         }
@@ -62,6 +65,13 @@ object DeleteRecords {
     fun addRecycled(context: Context, name: String, size: Long, uri: String) {
         val list = all(context).toMutableList()
         list.add(0, DeleteRecord(name, size, uri, System.currentTimeMillis(), false))
+        save(context, list)
+    }
+
+    /** 「按勾选整理」移动成功后记一条：原图已从相册移除，文件在目标文件夹里。 */
+    fun addMoved(context: Context, name: String, size: Long, uri: String, folder: String) {
+        val list = all(context).toMutableList()
+        list.add(0, DeleteRecord(name, size, uri, System.currentTimeMillis(), true, folder))
         save(context, list)
     }
 
