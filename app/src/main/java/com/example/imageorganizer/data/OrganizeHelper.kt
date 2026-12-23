@@ -3,6 +3,7 @@ package com.example.imageorganizer.data
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -187,6 +188,37 @@ object OrganizeHelper {
             DocumentsContract.buildDocumentUri(authority, "primary:Pictures")
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Android 11+ 的 DocumentsUI 会缓存「本应用上次获得的目录授权」，
+     * 下次 ACTION_OPEN_DOCUMENT_TREE 会强制跳回那个目录并忽略 EXTRA_INITIAL_URI。
+     * 打开选择器前临时释放本应用所有持久化目录权限，即可清除该缓存跳转；
+     * 若用户取消选择，用 restorePersistedTreePermissions 恢复原授权。
+     */
+    fun releasePersistedTreePermissions(context: Context): List<Uri> {
+        val resolver = context.contentResolver
+        val released = ArrayList<Uri>()
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        for (perm in resolver.persistedUriPermissions) {
+            try {
+                resolver.releasePersistableUriPermission(perm.uri, flags)
+                released.add(perm.uri)
+            } catch (_: Exception) {
+            }
+        }
+        return released
+    }
+
+    fun restorePersistedTreePermissions(context: Context, uris: List<Uri>) {
+        val resolver = context.contentResolver
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        for (uri in uris) {
+            try {
+                resolver.takePersistableUriPermission(uri, flags)
+            } catch (_: Exception) {
+            }
         }
     }
 

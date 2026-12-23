@@ -110,9 +110,15 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
     var lastChosen by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
     var deleteTargets by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
 
+    var releasedTreeUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+
     val pickDir = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
+        // 先恢复打开前为清除 DocumentsUI 缓存而临时释放的其他目录授权，
+        // 再授权本次新选目录，保证新目录成为最新位置。
+        OrganizeHelper.restorePersistedTreePermissions(context, releasedTreeUris)
+        releasedTreeUris = emptyList()
         if (uri != null) {
             try {
                 context.contentResolver.takePersistableUriPermission(
@@ -128,6 +134,8 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                 .putBoolean("use_gallery", false)
                 .apply()
             message = ""
+        } else {
+            message = "已取消选择目录，仍使用手机系统相册"
         }
     }
 
@@ -297,9 +305,10 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
+                            releasedTreeUris = OrganizeHelper.releasePersistedTreePermissions(context)
                             pickDir.launch(OrganizeHelper.galleryTreeInitialUri(context))
                         }) {
-                            Text(if (useGallery) "选择其他目录" else "更换目录")
+                            Text(if (useGallery) "选择其他位置" else "更换目录")
                         }
                         if (!useGallery) {
                             TextButton(onClick = {
@@ -310,6 +319,13 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                                 Text("恢复系统相册")
                             }
                         }
+                    }
+                    if (useGallery) {
+                        Text(
+                            "默认已存系统相册，直接勾选即可；仅在想存到 Download 等位置时点「选择其他位置」",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
