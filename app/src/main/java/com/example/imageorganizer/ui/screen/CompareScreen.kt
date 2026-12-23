@@ -488,18 +488,22 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     val toDelete = images.filter { it.id in selected }
+                    val count = toDelete.size
                     val deletedIds = toDelete.map { it.id }.toSet()
                     // Remove deleted from displayed groups (主线程，立即更新 UI)
                     removeDeletedFromGroups(deletedIds)
                     selected.clear()
                     selectionMode = false
                     confirmDelete = false
-                    // 逐张备份文件放后台，勾选很多张时不卡 UI 线程。
+                    // 立即反馈；后台一次性批量备份（256KB 缓冲 + 单次 JSON 写入）
+                    Toast.makeText(context, "已移入回收站 $count 张", Toast.LENGTH_SHORT).show()
                     scope.launch(Dispatchers.IO) {
-                        var done = 0
-                        toDelete.forEach { if (RecycleBin.recycle(context, it)) done++ }
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "已移入回收站 $done 张", Toast.LENGTH_SHORT).show()
+                        val done = RecycleBin.recycleBatch(context, toDelete)
+                        if (done < count) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "有 ${count - done} 张备份失败，已恢复到列表", Toast.LENGTH_SHORT).show()
+                                loadImages()
+                            }
                         }
                     }
                 }) { Text("移入回收站") }

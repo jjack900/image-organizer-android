@@ -293,16 +293,21 @@ fun ImagesScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val targets = images.filter { selected.contains(it.id) }
+                    val count = targets.size
+                    val ids = targets.map { it.id }.toSet()
+                    images.removeAll { it.id in ids }
                     confirmDelete = false
                     selectionMode = false
                     selected.clear()
-                    // 逐张备份文件放后台，勾选很多张时不会卡住 UI 线程。
+                    // 立即反馈；后台一次性批量备份（256KB 缓冲 + 单次 JSON 写入）
+                    Toast.makeText(context, "已移入回收站 $count 张", Toast.LENGTH_SHORT).show()
                     scope.launch(Dispatchers.IO) {
-                        var done = 0
-                        targets.forEach { if (RecycleBin.recycle(context, it)) done++ }
-                        withContext(Dispatchers.Main) {
-                            reload()
-                            Toast.makeText(context, "已移入回收站 $done 张", Toast.LENGTH_SHORT).show()
+                        val done = RecycleBin.recycleBatch(context, targets)
+                        if (done < count) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "有 ${count - done} 张备份失败，已恢复到列表", Toast.LENGTH_SHORT).show()
+                                reload()
+                            }
                         }
                     }
                 }) { Text("删除") }

@@ -70,7 +70,8 @@ object RecycleBin {
             o.put("backup", item.backupPath)
             array.put(o)
         }
-        prefs(context).edit().putString(KEY_ITEMS, array.toString()).commit()
+        // apply() 内存立即生效、磁盘异步落盘；避免 commit() 同步 fsync 拖慢删除响应
+        prefs(context).edit().putString(KEY_ITEMS, array.toString()).apply()
     }
 
     fun contains(context: Context, uri: Uri): Boolean {
@@ -85,36 +86,58 @@ object RecycleBin {
     fun allUriStrings(context: Context): Set<String> =
         all(context).mapTo(HashSet()) { it.uriString }
 
-    fun recycle(context: Context, item: ImageItem): Boolean {
+    fun recycle(context: Context, item: ImageItem): Boolean =
+        recycleBatch(context, listOf(item)) == 1
+
+    /**
+     * 批量移入回收站：一次解析/写入 JSON，备份复制用 256KB 缓冲，
+     * 避免逐张 commit() + 8KB 小缓冲造成 2~3 秒延迟（批删时更是 O(N²)）。
+     * 返回实际成功备份的张数。
+     */
+    fun recycleBatch(context: Context, items: List<ImageItem>): Int {
+        if (items.isEmpty()) return 0
         return try {
             val dir = File(context.filesDir, "recycle_bin")
-            if (!dir.exists() && !dir.mkdirs()) return false
-            val safe = item.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val backup = File(dir, "${System.currentTimeMillis()}_${item.id}_$safe")
-            context.contentResolver.openInputStream(item.uri)?.use { input ->
-                backup.outputStream().use { out -> input.copyTo(out) }
-            } ?: return false
-
+            if (!dir.exists() && !dir.mkdirs()) return 0
+            val now = System.currentTimeMillis()
             val list = all(context).toMutableList()
-            list.add(
-                0,
-                RecycledItem(
-                    uriString = item.uri.toString(),
-                    displayName = item.displayName,
-                    size = item.size,
-                    width = item.width,
-                    height = item.height,
-                    dateAdded = item.dateAdded,
-                    recycleTime = System.currentTimeMillis(),
-                    backupPath = backup.absolutePath
+            val records = ArrayList<Triple<String, Long, String>>(items.size)
+            var done = 0
+            for ((index, item) in items.withIndex()) {
+                val backup = try {
+                    val safe = item.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val file = File(dir, "${now}_${index}_${item.id}_$safe")
+                    context.contentResolver.openInputStream(item.uri)?.use { input ->
+                        file.outputStream().use { out -> input.copyTo(out, 256 * 1024) }
+                    } ?: continue
+                    file
+                } catch (_: Exception) {
+                    continue
+                }
+                list.add(
+                    0,
+                    RecycledItem(
+                        uriString = item.uri.toString(),
+                        displayName = item.displayName,
+                        size = item.size,
+                        width = item.width,
+                        height = item.height,
+                        dateAdded = item.dateAdded,
+                        recycleTime = now,
+                        backupPath = backup.absolutePath
+                    )
                 )
-            )
-            save(context, list)
-            // 独立的删除历史：即使之后从回收站永久删除，这条记录仍保留
-            DeleteRecords.addRecycled(context, item.displayName, item.size, item.uri.toString())
-            true
-        } catch (e: Exception) {
-            false
+                records.add(Triple(item.displayName, item.size, item.uri.toString()))
+                done++
+            }
+            if (done > 0) {
+                save(context, list)
+                // 独立的删除历史：即使之后从回收站永久删除，这些记录仍保留
+                DeleteRecords.addRecycledBatch(context, records)
+            }
+            done
+        } catch (_: Exception) {
+            0
         }
     }
 

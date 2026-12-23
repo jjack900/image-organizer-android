@@ -58,13 +58,22 @@ object DeleteRecords {
             }
             arr.put(o)
         }
-        prefs(context).edit().putString(KEY, arr.toString()).commit()
+        prefs(context).edit().putString(KEY, arr.toString()).apply()
     }
 
     /** 移入回收站时记一条 */
     fun addRecycled(context: Context, name: String, size: Long, uri: String) {
+        addRecycledBatch(context, listOf(Triple(name, size, uri)))
+    }
+
+    /** 批量移入回收站：一次读 JSON、一次写回，避免逐条 commit() */
+    fun addRecycledBatch(context: Context, entries: List<Triple<String, Long, String>>) {
+        if (entries.isEmpty()) return
         val list = all(context).toMutableList()
-        list.add(0, DeleteRecord(name, size, uri, System.currentTimeMillis(), false))
+        val now = System.currentTimeMillis()
+        entries.forEach { (name, size, uri) ->
+            list.add(0, DeleteRecord(name, size, uri, now, false))
+        }
         save(context, list)
     }
 
@@ -85,6 +94,6 @@ object DeleteRecords {
     }
 
     fun clear(context: Context) {
-        prefs(context).edit().putString(KEY, "[]").commit()
+        prefs(context).edit().putString(KEY, "[]").apply()
     }
 }
