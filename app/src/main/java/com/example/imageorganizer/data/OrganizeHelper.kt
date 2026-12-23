@@ -143,6 +143,53 @@ object OrganizeHelper {
         )
     }
 
+    /**
+     * SAF 目录选择器的初始位置：手机系统相册（Pictures）。
+     * 用 ACTION_OPEN_DOCUMENT_TREE 的 EXTRA_INITIAL_URI 传入，避免文件选择器
+     * 默认落在 Documents；找不到 Pictures 时退回 DCIM，再退回空（系统默认）。
+     */
+    fun galleryTreeInitialUri(context: Context): Uri? {
+        val authority = "com.android.externalstorage.documents"
+        return try {
+            val rootsUri = DocumentsContract.buildRootsUri(authority)
+            val rootIds = ArrayList<String>()
+            context.contentResolver.query(rootsUri, null, null, null, null)?.use { c ->
+                val col = c.getColumnIndex(DocumentsContract.Root.COLUMN_ROOT_ID)
+                while (c.moveToNext()) {
+                    if (col >= 0) c.getString(col)?.let { rootIds.add(it) }
+                }
+            }
+            if (rootIds.isEmpty()) rootIds.add("primary")
+            for (rootId in rootIds) {
+                val childrenUri = DocumentsContract.buildChildDocumentsUri(authority, rootId)
+                val found = HashMap<String, String>()
+                context.contentResolver.query(
+                    childrenUri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    null, null, null
+                )?.use { c ->
+                    val idCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    while (c.moveToNext()) {
+                        if (idCol >= 0 && nameCol >= 0) {
+                            c.getString(nameCol)?.let { name -> found[name] = c.getString(idCol) }
+                        }
+                    }
+                }
+                for (dirName in arrayOf(Environment.DIRECTORY_PICTURES, Environment.DIRECTORY_DCIM)) {
+                    val docId = found[dirName]
+                    if (docId != null) {
+                        return DocumentsContract.buildDocumentUri(authority, docId)
+                    }
+                }
+            }
+            DocumentsContract.buildDocumentUri(authority, "primary:Pictures")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** 返回「年份」「两位月份」；无有效日期时归入 未知日期/未分类。 */
     fun yearMonthOf(dateAddedSec: Long): Pair<String, String> {
         if (dateAddedSec <= 0L) return "未知日期" to "未分类"

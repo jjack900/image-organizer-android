@@ -301,7 +301,9 @@ fun DateArchiveScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { pickDir.launch(null) }) {
+                        OutlinedButton(onClick = {
+                            pickDir.launch(OrganizeHelper.galleryTreeInitialUri(context))
+                        }) {
                             Text(if (useGallery) "选择其他目录" else "更换目录")
                         }
                         if (!useGallery) {
