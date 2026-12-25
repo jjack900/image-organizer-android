@@ -92,9 +92,14 @@ object RecycleBin {
     /**
      * 批量移入回收站：一次解析/写入 JSON，备份复制用 256KB 缓冲，
      * 避免逐张 commit() + 8KB 小缓冲造成 2~3 秒延迟（批删时更是 O(N²)）。
+     * [onProgress] 每备份完一张回调（done, total），供 UI 显示进度。
      * 返回实际成功备份的张数。
      */
-    fun recycleBatch(context: Context, items: List<ImageItem>): Int {
+    fun recycleBatch(
+        context: Context,
+        items: List<ImageItem>,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
+    ): Int {
         if (items.isEmpty()) return 0
         return try {
             val dir = File(context.filesDir, "recycle_bin")
@@ -129,6 +134,7 @@ object RecycleBin {
                 )
                 records.add(Triple(item.displayName, item.size, item.uri.toString()))
                 done++
+                onProgress?.invoke(done, items.size)
             }
             if (done > 0) {
                 save(context, list)

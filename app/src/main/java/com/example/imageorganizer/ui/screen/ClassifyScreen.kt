@@ -124,6 +124,10 @@ fun ClassifyScreen(onBack: () -> Unit) {
     var aestheticRunning by remember { mutableStateOf(false) }
     var aestheticProgress by remember { mutableStateOf(0 to 0) }
     var aestheticError by remember { mutableStateOf("") }
+    // 分组在 IO 协程计算（8000 张时避免主线程大计算），classifications/groups 走 state。
+    var classifications by remember { mutableStateOf<Map<Long, Classification>>(emptyMap()) }
+    var groups by remember { mutableStateOf<List<ClassGroup>>(emptyList()) }
+    var truncated by remember { mutableStateOf(0) }
 
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -166,16 +170,20 @@ fun ClassifyScreen(onBack: () -> Unit) {
     }
 
     val snapshot = allImages.toList()
-    val classifications = remember(snapshot, ocrMap, overrides) {
-        val base = snapshot.associate { it.id to ClassifyEngine.classify(it, ocrMap[it.id].orEmpty()) }
-        base + overrides.mapValues { (_, cat) -> Classification(cat, "手动归类：$cat") }
-    }
-    val groups = remember(snapshot, classifications, segNames, view) {
-        when (view) {
-            0 -> ClassifyEngine.groupsByBucket(snapshot, classifications)
-            1 -> ClassifyEngine.groupsByCategory(snapshot, classifications)
-            2 -> ClassifyEngine.groupsForDocuments(snapshot, classifications)
-            else -> ClassifyEngine.tripSegments(snapshot, segNames)
+
+    // 分组与分类在 IO 协程计算：8000 张图时避免主线程大计算（ANR/闪退）。
+    LaunchedEffect(snapshot, ocrMap, overrides, segNames, view) {
+        withContext(Dispatchers.IO) {
+            classifications = snapshot.associate {
+                it.id to ClassifyEngine.classify(it, ocrMap[it.id].orEmpty())
+            } + overrides.mapValues { (_, cat) -> Classification(cat, "手动归类：$cat") }
+            groups = when (view) {
+                0 -> ClassifyEngine.groupsByBucket(snapshot, classifications)
+                1 -> ClassifyEngine.groupsByCategory(snapshot, classifications)
+                2 -> ClassifyEngine.groupsForDocuments(snapshot, classifications)
+                else -> ClassifyEngine.tripSegments(snapshot, segNames)
+            }
+            truncated = if (view == 3) ClassifyEngine.truncatedSegmentCount(snapshot) else 0
         }
     }
 
@@ -435,6 +443,14 @@ fun ClassifyScreen(onBack: () -> Unit) {
                     )
                 }
             }
+            if (view == 3 && truncated > 0) {
+                Text(
+                    "共 ${truncated + 300} 个出行片段，仅显示最大的 300 个（按大小排序）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -442,7 +458,8 @@ fun ClassifyScreen(onBack: () -> Unit) {
                     start = 12.dp, end = 12.dp, top = 6.dp, bottom = 16.dp
                 )
             ) {
-                items(groups, key = { it.key }) { group ->
+                // 不传 key（用 index）：防止潜在 key 重复导致 LazyColumn 崩溃
+                items(groups) { group ->
                     ClassGroupCard(
                         group = group,
                         classifications = classifications,

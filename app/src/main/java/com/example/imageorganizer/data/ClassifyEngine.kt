@@ -193,6 +193,9 @@ object ClassifyEngine {
     private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
     private val titleFmt = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
 
+    /** 出行片段视图最多渲染的组数：防止几千个小组一次性渲染导致 OOM 闪退。 */
+    private const val MAX_SEGMENTS = 300
+
     private fun dayOf(sec: Long): LocalDate =
         Instant.ofEpochSecond(sec).atZone(ZoneId.systemDefault()).toLocalDate()
 
@@ -201,6 +204,27 @@ object ClassifyEngine {
         images: List<ImageItem>,
         names: Map<String, String>
     ): List<ClassGroup> {
+        val big = groupSegments(images).sortedByDescending { it.size }
+        // 组数上限：按大小取前 MAX_SEGMENTS 个，防止几千个小组渲染 OOM
+        return big.take(MAX_SEGMENTS).map { list ->
+            val start = dayOf(list.last().dateAdded)
+            val end = dayOf(list.first().dateAdded)
+            val key = "seg:${start.format(dayFmt)}"
+            val title = names[key] ?: run {
+                val base = if (start == end) start.format(titleFmt)
+                else "${start.format(titleFmt)}–${end.format(DateTimeFormatter.ofPattern("M月d日", Locale.CHINA))}"
+                val bucket = list.groupBy { it.bucket }.maxByOrNull { it.value.size }?.key.orEmpty()
+                if (bucket.isNotBlank()) "$base · $bucket" else base
+            }
+            ClassGroup(key, title, "${list.size} 张 · 可整组命名", list)
+        }
+    }
+
+    /** 出行片段被截断时供 UI 提示（总组数 - 上限）。 */
+    fun truncatedSegmentCount(images: List<ImageItem>): Int =
+        (groupSegments(images).count { it.size >= 2 } - MAX_SEGMENTS).coerceAtLeast(0)
+
+    private fun groupSegments(images: List<ImageItem>): List<MutableList<ImageItem>> {
         val sorted = images.filter { it.dateAdded > 0 }
             .sortedWith(compareByDescending<ImageItem> { it.dateAdded }.thenBy { it.bucket })
         val segments = ArrayList<MutableList<ImageItem>>()
@@ -219,18 +243,7 @@ object ClassifyEngine {
             }
             segments.add(arrayListOf(item))
         }
-        return segments.filter { it.size >= 2 }.map { list ->
-            val start = dayOf(list.last().dateAdded)
-            val end = dayOf(list.first().dateAdded)
-            val key = "seg:${start.format(dayFmt)}"
-            val title = names[key] ?: run {
-                val base = if (start == end) start.format(titleFmt)
-                else "${start.format(titleFmt)}–${end.format(DateTimeFormatter.ofPattern("M月d日", Locale.CHINA))}"
-                val bucket = list.groupBy { it.bucket }.maxByOrNull { it.value.size }?.key.orEmpty()
-                if (bucket.isNotBlank()) "$base · $bucket" else base
-            }
-            ClassGroup(key, title, "${list.size} 张 · 可整组命名", list)
-        }
+        return segments
     }
 
     private const val SEG_PREFS = "classify_segment_names"

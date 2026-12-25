@@ -302,7 +302,12 @@ fun ImagesScreen(
                     // 立即反馈；后台一次性批量备份（256KB 缓冲 + 单次 JSON 写入）
                     Toast.makeText(context, "已移入回收站 $count 张", Toast.LENGTH_SHORT).show()
                     scope.launch(Dispatchers.IO) {
-                        val done = RecycleBin.recycleBatch(context, targets)
+                        val done = RecycleBin.recycleBatch(
+                            context, targets,
+                            if (count > 20) onProgress@{ d, t ->
+                                Toast.makeText(context, "备份中 $d/$t…", Toast.LENGTH_SHORT).show()
+                            } else null
+                        )
                         if (done < count) {
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(context, "有 ${count - done} 张备份失败，已恢复到列表", Toast.LENGTH_SHORT).show()
