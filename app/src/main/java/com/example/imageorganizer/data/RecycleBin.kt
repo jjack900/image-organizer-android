@@ -8,6 +8,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.example.imageorganizer.model.ImageItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -86,39 +90,46 @@ object RecycleBin {
     fun allUriStrings(context: Context): Set<String> =
         all(context).mapTo(HashSet()) { it.uriString }
 
-    fun recycle(context: Context, item: ImageItem): Boolean =
+    suspend fun recycle(context: Context, item: ImageItem): Boolean =
         recycleBatch(context, listOf(item)) == 1
 
     /**
-     * 批量移入回收站：一次解析/写入 JSON，备份复制用 256KB 缓冲，
-     * 避免逐张 commit() + 8KB 小缓冲造成 2~3 秒延迟（批删时更是 O(N²)）。
-     * [onProgress] 每备份完一张回调（done, total），供 UI 显示进度。
+     * 批量移入回收站：备份复制 4 路并行 + 256KB 缓冲 + 一次解析/写入 JSON，
+     * 避免逐张串行读 MediaStore 的跨进程延迟与 O(N²) JSON 写入。
+     * [onProgress] 每完成一批回调（done, total），供 UI 显示进度。
      * 返回实际成功备份的张数。
      */
-    fun recycleBatch(
+    suspend fun recycleBatch(
         context: Context,
         items: List<ImageItem>,
-        onProgress: ((done: Int, total: Int) -> Unit)? = null
-    ): Int {
-        if (items.isEmpty()) return 0
-        return try {
+        onProgress: (suspend (done: Int, total: Int) -> Unit)? = null
+    ): Int = withContext(Dispatchers.IO) {
+        if (items.isEmpty()) return@withContext 0
+        try {
             val dir = File(context.filesDir, "recycle_bin")
-            if (!dir.exists() && !dir.mkdirs()) return 0
+            if (!dir.exists() && !dir.mkdirs()) return@withContext 0
             val now = System.currentTimeMillis()
             val list = all(context).toMutableList()
             val records = ArrayList<Triple<String, Long, String>>(items.size)
-            var done = 0
-            for ((index, item) in items.withIndex()) {
-                val backup = try {
-                    val safe = item.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                    val file = File(dir, "${now}_${index}_${item.id}_$safe")
-                    context.contentResolver.openInputStream(item.uri)?.use { input ->
-                        file.outputStream().use { out -> input.copyTo(out, 256 * 1024) }
-                    } ?: continue
-                    file
-                } catch (_: Exception) {
-                    continue
+            val backups = arrayOfNulls<File>(items.size)
+            // 4 路并行：重叠 MediaStore/FUSE 逐张读取等待，小批量删除也能明显提速
+            coroutineScope {
+                for (start in items.indices step 4) {
+                    val end = minOf(start + 4, items.size)
+                    val futures = (start until end).map { index ->
+                        async(Dispatchers.IO) {
+                            copyBackup(context, dir, now, index, items[index])
+                        }
+                    }
+                    futures.forEachIndexed { k, future ->
+                        backups[start + k] = runCatching { future.await() }.getOrNull()
+                    }
                 }
+            }
+            var done = 0
+            for ((index, backup) in backups.withIndex()) {
+                if (backup == null) continue
+                val item = items[index]
                 list.add(
                     0,
                     RecycledItem(
@@ -144,6 +155,26 @@ object RecycleBin {
             done
         } catch (_: Exception) {
             0
+        }
+    }
+
+    private fun copyBackup(
+        context: Context,
+        dir: File,
+        now: Long,
+        index: Int,
+        item: ImageItem
+    ): File? {
+        val safe = item.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val file = File(dir, "${now}_${index}_${item.id}_$safe")
+        return try {
+            context.contentResolver.openInputStream(item.uri)?.use { input ->
+                file.outputStream().use { out -> input.copyTo(out, 256 * 1024) }
+            } ?: return null
+            file
+        } catch (_: Exception) {
+            file.delete()
+            null
         }
     }
 

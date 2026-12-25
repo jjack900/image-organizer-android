@@ -579,7 +579,9 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                         val done = RecycleBin.recycleBatch(
                             context, toDelete,
                             if (count > 20) onProgress@{ d, t ->
-                                Toast.makeText(context, "备份中 $d/$t…", Toast.LENGTH_SHORT).show()
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "备份中 $d/$t…", Toast.LENGTH_SHORT).show()
+                                }
                             } else null
                         )
                         if (done < count) {
