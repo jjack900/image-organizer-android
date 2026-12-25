@@ -230,10 +230,15 @@ object OrganizeHelper {
         context: Context,
         images: List<ImageItem>,
         mode: Mode,
-        folderName: String
+        folderName: String,
+        rootFolder: String = ""
     ): Result {
         val folder = sanitizeFolder(folderName)
-        val relativeDir = "${Environment.DIRECTORY_PICTURES}/$folder"
+        val relativeDir = if (rootFolder.isBlank()) {
+            "${Environment.DIRECTORY_PICTURES}/$folder"
+        } else {
+            "${Environment.DIRECTORY_PICTURES}/${sanitizeFolder(rootFolder)}/$folder"
+        }
         val used = existingGalleryNames(context.contentResolver, relativeDir)
         var success = 0
         var failed = 0

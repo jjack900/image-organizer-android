@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.rememberAsyncImagePainter
 import com.example.imageorganizer.data.OcrEngine
+import com.example.imageorganizer.data.OcrTextCache
 import com.example.imageorganizer.model.ImageItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,8 +101,20 @@ fun OcrScreen(onBack: () -> Unit) {
         resultText = ""
         scope.launch {
             val res = withContext(Dispatchers.IO) { OcrEngine.recognize(context, uri) }
+            val ocrText = res.getOrNull()
+            if (!ocrText.isNullOrBlank()) {
+                withContext(Dispatchers.IO) {
+                    val id = try {
+                        context.contentResolver.query(
+                            uri, arrayOf(android.provider.MediaStore.Images.Media._ID),
+                            null, null, null
+                        )?.use { c -> if (c.moveToFirst()) c.getLong(0) else -1L } ?: -1L
+                    } catch (_: Exception) { -1L }
+                    if (id > 0) OcrTextCache.put(context, id, ocrText)
+                }
+            }
             recognizing = false
-            resultText = res.getOrNull()?.ifBlank { "未识别到文字" }
+            resultText = ocrText?.ifBlank { "未识别到文字" }
                 ?: "识别失败：${res.exceptionOrNull()?.message ?: "未知错误"}"
         }
     }

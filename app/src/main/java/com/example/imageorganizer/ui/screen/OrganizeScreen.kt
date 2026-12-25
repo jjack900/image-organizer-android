@@ -23,7 +23,8 @@ import androidx.compose.ui.unit.dp
 fun OrganizeScreen(
     onOpenRecycleBin: () -> Unit,
     onOpenDateArchive: () -> Unit,
-    onOpenSelected: () -> Unit
+    onOpenSelected: () -> Unit,
+    onOpenClassify: () -> Unit
 ) {
     val context = LocalContext.current
     val coming: () -> Unit = {
@@ -48,7 +49,7 @@ fun OrganizeScreen(
         ) {
             FeatureCard("按日期归档", "按年份/月份归档到目标文件夹", onOpenDateArchive)
             FeatureCard("按勾选整理", "可筛选起止日期，勾选图片复制或移动", onOpenSelected)
-            FeatureCard("相册分类", "家庭/风景/旅游/工作/截图/票据/证照", coming)
+            FeatureCard("相册分类", "按系统相册分组 + 分类依据 + 卡证票据筛选", onOpenClassify)
         }
     }
 }

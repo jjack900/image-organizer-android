@@ -84,6 +84,14 @@ object DeleteRecords {
         save(context, list)
     }
 
+    /** 批量移动记录：一次读写 JSON。 */
+    fun addMovedBatch(context: Context, records: List<DeleteRecord>) {
+        if (records.isEmpty()) return
+        val list = all(context).toMutableList()
+        list.addAll(0, records)
+        save(context, list)
+    }
+
     /** 永久删除时，把该 URI 对应的记录标记为已永久删除（可能多条，全标记）。 */
     fun markPermanent(context: Context, uris: Set<String>) {
         if (uris.isEmpty()) return

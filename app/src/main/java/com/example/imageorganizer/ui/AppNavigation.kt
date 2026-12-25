@@ -53,6 +53,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.imageorganizer.data.UpdateChecker
 import com.example.imageorganizer.data.UpdateChecker.UpdateInfo
+import com.example.imageorganizer.ui.screen.ClassifyScreen
 import com.example.imageorganizer.ui.screen.CompareScreen
 import com.example.imageorganizer.ui.screen.DateArchiveScreen
 import com.example.imageorganizer.ui.screen.DeleteRecordsScreen
@@ -100,7 +101,8 @@ fun AppNavigation() {
             if (currentRoute != "detail/{uri}" && currentRoute != "recyclebin" &&
                 currentRoute != "ocr" && currentRoute != "extract" && currentRoute != "settings" &&
                 currentRoute != "deleterecords" && currentRoute != "extractrecords" &&
-                currentRoute != "organize_selected" && currentRoute != "organize_date") {
+                currentRoute != "organize_selected" && currentRoute != "organize_date" &&
+                currentRoute != "classify") {
                 // 胶囊式悬浮底栏（Material 3 × Ardot Mobile System）
                 Box(
                     modifier = Modifier
@@ -180,7 +182,8 @@ fun AppNavigation() {
                 OrganizeScreen(
                     onOpenRecycleBin = { navController.navigate("recyclebin") },
                     onOpenDateArchive = { navController.navigate("organize_date") },
-                    onOpenSelected = { navController.navigate("organize_selected") }
+                    onOpenSelected = { navController.navigate("organize_selected") },
+                    onOpenClassify = { navController.navigate("classify") }
                 )
             }
             composable("organize_date") {
@@ -188,6 +191,9 @@ fun AppNavigation() {
             }
             composable("organize_selected") {
                 OrganizeSelectedScreen(onBack = { navController.popBackStack() })
+            }
+            composable("classify") {
+                ClassifyScreen(onBack = { navController.popBackStack() })
             }
             composable("tools") {
                 ToolsScreen(
