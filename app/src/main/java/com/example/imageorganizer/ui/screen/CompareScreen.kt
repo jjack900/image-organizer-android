@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -40,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -65,6 +68,7 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.imageorganizer.data.ImageHash
 import com.example.imageorganizer.data.ImageRepository
+import com.example.imageorganizer.data.QualityScorer
 import com.example.imageorganizer.data.RecycleBin
 import com.example.imageorganizer.model.ImageItem
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +92,7 @@ private const val KEY_THRESHOLD = "similarity_threshold"
 private const val DEFAULT_THRESHOLD = 84
 private const val MIN_THRESHOLD = 70
 private const val MAX_THRESHOLD = 99
+private const val KEY_QUALITY_ENABLED = "quality_enabled"
 
 /**
  * Stable fingerprint for an image, used as the hash-cache key.
@@ -230,6 +235,17 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
     // fingerprint -> pHash, and imageId -> fingerprint, kept so threshold changes re-group instantly.
     var hashes by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
     var fpById by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+    // 摄影评分建议：按组异步计算并缓存原始指标，仅分析当前页签可见分组。
+    var qualityEnabled by remember {
+        mutableStateOf(
+            context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_QUALITY_ENABLED, true)
+        )
+    }
+    var qualityResults by remember { mutableStateOf<Map<String, QualityScorer.GroupQuality>>(emptyMap()) }
+    var qualityDone by remember { mutableStateOf(0) }
+    var qualityTotal by remember { mutableStateOf(0) }
+    var metricsDialog by remember { mutableStateOf<QualityScorer.GroupQuality?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -345,6 +361,52 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
         }
     }
 
+    // 摄影评分：只分析当前页签的分组，逐组渐进更新；切页/离开即取消，不后台空转。
+    LaunchedEffect(qualityEnabled, tabIndex, sizeGroups, similarGroups) {
+        context.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_QUALITY_ENABLED, qualityEnabled).apply()
+        if (!qualityEnabled) {
+            qualityResults = emptyMap()
+            qualityDone = 0
+            qualityTotal = 0
+            return@LaunchedEffect
+        }
+        val groups: List<List<ImageItem>> = if (tabIndex == 0) sizeGroups else similarGroups.map { it.images }
+        val pending = groups.map { g -> g to QualityScorer.groupKey(g) }
+            .filter { (_, key) -> !qualityResults.containsKey(key) }
+        if (pending.isEmpty()) {
+            qualityTotal = groups.size
+            qualityDone = groups.size
+            return@LaunchedEffect
+        }
+        qualityTotal = pending.size
+        qualityDone = 0
+        val cache = withContext(Dispatchers.IO) { QualityScorer.loadCache(context) }
+        val fps = fpById
+        for ((group, key) in pending) {
+            val result = withContext(Dispatchers.IO) {
+                QualityScorer.evaluateGroup(context, key, group, cache)
+            }
+            withContext(Dispatchers.Main) {
+                qualityResults = qualityResults + (key to result)
+                qualityDone += 1
+            }
+        }
+        withContext(Dispatchers.IO) {
+            QualityScorer.saveCache(context, fps.values, cache)
+        }
+    }
+
+    fun selectSuggestedDelete(group: List<ImageItem>) {
+        val key = QualityScorer.groupKey(group)
+        val q = qualityResults[key] ?: return
+        if (q.ambiguous || q.deleteCandidates.isEmpty()) return
+        selectionMode = true
+        selected.removeAll(group.map { it.id }.toSet())
+        selected.addAll(q.deleteCandidates)
+        Toast.makeText(context, "已勾选建议删除的 ${q.deleteCandidates.size} 张，保留画质更优的", Toast.LENGTH_SHORT).show()
+    }
+
     fun removeDeletedFromGroups(deletedIds: Set<Long>) {
         if (deletedIds.isEmpty()) return
         // Keep the in-memory image list in sync, otherwise a threshold change
@@ -416,9 +478,20 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                 SimilarityThresholdBar(threshold = threshold, onThresholdChange = { threshold = it })
             }
 
+            QualityToggleBar(
+                enabled = qualityEnabled,
+                onEnabledChange = { qualityEnabled = it },
+                done = qualityDone,
+                total = qualityTotal
+            )
+
             when (tabIndex) {
                 0 -> SameSizeTab(
                     groups = sizeGroups,
+                    qualityResults = qualityResults,
+                    qualityEnabled = qualityEnabled,
+                    onSelectSuggestedDelete = ::selectSuggestedDelete,
+                    onShowMetrics = { metricsDialog = it },
                     selected = selected,
                     selectionMode = selectionMode,
                     onToggleSelect = { img ->
@@ -452,6 +525,10 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                 )
                 1 -> SimilarTab(
                     groups = similarGroups,
+                    qualityResults = qualityResults,
+                    qualityEnabled = qualityEnabled,
+                    onSelectSuggestedDelete = ::selectSuggestedDelete,
+                    onShowMetrics = { metricsDialog = it },
                     selected = selected,
                     selectionMode = selectionMode,
                     threshold = threshold,
@@ -512,6 +589,10 @@ fun CompareScreen(onOpenRecycleBin: () -> Unit) {
                 TextButton(onClick = { confirmDelete = false }) { Text("取消") }
             }
         )
+    }
+
+    metricsDialog?.let { q ->
+        QualityMetricsDialog(groupQuality = q, onDismiss = { metricsDialog = null })
     }
 
     // Image info dialog (file name, URI, size, dimensions)
@@ -577,9 +658,115 @@ private fun SimilarityThresholdBar(threshold: Int, onThresholdChange: (Int) -> U
     }
 }
 
+/** 摄影评分建议总开关与渐进分析进度。 */
+@Composable
+private fun QualityToggleBar(
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    done: Int,
+    total: Int
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("摄影评分建议", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    if (enabled && total > 0 && done < total) "正在分析画质… ($done/$total 组)"
+                    else "绿色为建议保留，勾选其余即可删除",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(checked = enabled, onCheckedChange = onEnabledChange)
+        }
+    }
+}
+
+/** 每张图的清晰度/曝光/对比度/色彩/细节指标对照。 */
+@Composable
+private fun QualityMetricsDialog(
+    groupQuality: QualityScorer.GroupQuality,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("画质指标对比") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    groupQuality.reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                groupQuality.scored.forEach { s ->
+                    val recommended = s.item.id in groupQuality.recommendedIds
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (recommended) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            )
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                s.item.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "${s.score} 分" + if (recommended) " · 建议保留" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (recommended) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            "清晰度 ${s.sharpness} · 曝光 ${s.exposure} · 对比 ${s.contrast}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "色彩 ${s.color} · 分辨率/压缩 ${s.detail}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    "组内相对评分，仅供参考；最终保留与删除由你确认。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+    )
+}
+
 @Composable
 private fun SameSizeTab(
     groups: List<List<ImageItem>>,
+    qualityResults: Map<String, QualityScorer.GroupQuality>,
+    qualityEnabled: Boolean,
+    onSelectSuggestedDelete: (List<ImageItem>) -> Unit,
+    onShowMetrics: (QualityScorer.GroupQuality) -> Unit,
     selected: SnapshotStateList<Long>,
     selectionMode: Boolean,
     onToggleSelect: (ImageItem) -> Unit,
@@ -603,6 +790,9 @@ private fun SameSizeTab(
             GroupCard(
                 title = "${group.size} 张 · ${formatSize(group.first().size)}",
                 images = group,
+                quality = if (qualityEnabled) qualityResults[QualityScorer.groupKey(group)] else null,
+                onSelectSuggestedDelete = { onSelectSuggestedDelete(group) },
+                onShowMetrics = onShowMetrics,
                 selectedIds = selected,
                 selectionMode = selectionMode,
                 onToggleSelect = onToggleSelect,
@@ -618,6 +808,10 @@ private fun SameSizeTab(
 @Composable
 private fun SimilarTab(
     groups: List<SimilarGroup>,
+    qualityResults: Map<String, QualityScorer.GroupQuality>,
+    qualityEnabled: Boolean,
+    onSelectSuggestedDelete: (List<ImageItem>) -> Unit,
+    onShowMetrics: (QualityScorer.GroupQuality) -> Unit,
     selected: SnapshotStateList<Long>,
     selectionMode: Boolean,
     threshold: Int,
@@ -647,6 +841,9 @@ private fun SimilarTab(
             GroupCard(
                 title = "${group.images.size} 张相似 · 最低 ${group.minSimilarity}%",
                 images = group.images,
+                quality = if (qualityEnabled) qualityResults[QualityScorer.groupKey(group.images)] else null,
+                onSelectSuggestedDelete = { onSelectSuggestedDelete(group.images) },
+                onShowMetrics = onShowMetrics,
                 selectedIds = selected,
                 selectionMode = selectionMode,
                 onToggleSelect = onToggleSelect,
@@ -664,6 +861,9 @@ private fun SimilarTab(
 private fun GroupCard(
     title: String,
     images: List<ImageItem>,
+    quality: QualityScorer.GroupQuality?,
+    onSelectSuggestedDelete: () -> Unit,
+    onShowMetrics: (QualityScorer.GroupQuality) -> Unit,
     selectedIds: SnapshotStateList<Long>,
     selectionMode: Boolean,
     onToggleSelect: (ImageItem) -> Unit,
@@ -672,18 +872,37 @@ private fun GroupCard(
     onImageClick: (ImageItem) -> Unit,
     onImageDoubleClick: (List<ImageItem>, Int) -> Unit
 ) {
+    val scoreById = quality?.scored?.associateBy { it.item.id } ?: emptyMap()
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier
-                    .padding(bottom = 4.dp)
-                    .clickable { onGroupClick() }
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onGroupClick() }
+                )
+                if (quality != null) {
+                    Text(
+                        when {
+                            quality.ambiguous -> "画质接近，请自选"
+                            quality.recommendedIds.isNotEmpty() ->
+                                "建议保留 ${quality.best?.score ?: 0} 分"
+                            else -> "画质偏低"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (quality.ambiguous) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
             val rows = images.chunked(3)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 rows.forEachIndexed { rowIndex, rowImages ->
@@ -691,11 +910,19 @@ private fun GroupCard(
                         rowImages.forEachIndexed { colIndex, img ->
                             val imgIndex = rowIndex * 3 + colIndex
                             val isSelected = selectedIds.contains(img.id)
+                            val recommend = img.id in (quality?.recommendedIds ?: emptySet())
+                            val score = scoreById[img.id]?.score
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .aspectRatio(1f)
                                     .clip(RoundedCornerShape(8.dp))
+                                    .then(
+                                        if (recommend) Modifier.background(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                                            RoundedCornerShape(8.dp)
+                                        ) else Modifier
+                                    )
                             ) {
                                 AsyncImage(
                                     model = img.uri,
@@ -703,6 +930,35 @@ private fun GroupCard(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                if (recommend) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(
+                                                MaterialTheme.colorScheme.primary,
+                                                RoundedCornerShape(bottomEnd = 6.dp)
+                                            )
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            "建议保留",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                                if (score != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .background(
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                                RoundedCornerShape(topStart = 6.dp)
+                                            )
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text("$score", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                                 if (isSelected) {
                                     Box(
                                         modifier = Modifier.fillMaxSize().background(Color(0x66000000)),
@@ -710,7 +966,7 @@ private fun GroupCard(
                                     ) {
                                         Icon(
                                             Icons.Filled.Check,
-                                            contentDescription = "已选",
+                                            contentDescription = "已选待删",
                                             tint = Color.White,
                                             modifier = Modifier.size(32.dp)
                                         )
@@ -735,6 +991,34 @@ private fun GroupCard(
                                         .aspectRatio(1f)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+            if (quality != null) {
+                Text(
+                    quality.reason,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        onClick = { onShowMetrics(quality) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) { Text("各项指标", style = MaterialTheme.typography.labelSmall) }
+                    if (!quality.ambiguous && quality.deleteCandidates.isNotEmpty()) {
+                        TextButton(
+                            onClick = onSelectSuggestedDelete,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                "勾选建议删除 ${quality.deleteCandidates.size} 张",
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                     }
                 }
