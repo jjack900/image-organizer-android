@@ -70,7 +70,10 @@ object AestheticEngine {
                 data[2 * plane + i] = b
             }
             val env = OrtEnvironment.getEnvironment()
-            OnnxTensor.createTensor(env, data, longArrayOf(1, 3, SIZE.toLong(), SIZE.toLong()))
+            OnnxTensor.createTensor(
+                env, java.nio.FloatBuffer.wrap(data),
+                longArrayOf(1, 3, SIZE.toLong(), SIZE.toLong())
+            )
                 .use { input ->
                     sess.run(mapOf("rgb" to input)).use { result ->
                         val outTensor = result[0] as OnnxTensor

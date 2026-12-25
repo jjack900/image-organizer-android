@@ -451,7 +451,6 @@ fun ClassifyScreen(onBack: () -> Unit) {
                         expanded = group.key in expandedKeys,
                         limit = shownLimits[group.key] ?: 60,
                         canRename = view == 3,
-                        aestheticScores = aestheticScores,
                         onToggleExpand = {
                             expandedKeys = if (group.key in expandedKeys) expandedKeys - group.key
                             else expandedKeys + group.key
