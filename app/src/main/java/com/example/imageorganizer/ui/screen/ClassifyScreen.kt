@@ -355,7 +355,7 @@ fun ClassifyScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    horizontal = 12.dp, vertical = 6.dp, bottom = 16.dp
+                    start = 12.dp, end = 12.dp, top = 6.dp, bottom = 16.dp
                 )
             ) {
                 items(groups, key = { it.key }) { group ->
