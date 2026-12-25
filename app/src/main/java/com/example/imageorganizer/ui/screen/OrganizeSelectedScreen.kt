@@ -113,8 +113,9 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
     var releasedTreeUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     val pickDir = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
         // 先恢复打开前为清除 DocumentsUI 缓存而临时释放的其他目录授权，
         // 再授权本次新选目录，保证新目录成为最新位置。
         OrganizeHelper.restorePersistedTreePermissions(context, releasedTreeUris)
@@ -306,7 +307,7 @@ fun OrganizeSelectedScreen(onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             releasedTreeUris = OrganizeHelper.releasePersistedTreePermissions(context)
-                            pickDir.launch(OrganizeHelper.galleryTreeInitialUri(context))
+                            pickDir.launch(OrganizeHelper.galleryTreePickerIntent(context))
                         }) {
                             Text(if (useGallery) "选择其他位置" else "更换目录")
                         }

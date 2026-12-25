@@ -119,8 +119,9 @@ fun DateArchiveScreen(onBack: () -> Unit) {
     var releasedTreeUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     val pickDir = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
         OrganizeHelper.restorePersistedTreePermissions(context, releasedTreeUris)
         releasedTreeUris = emptyList()
         if (uri != null) {
@@ -309,7 +310,7 @@ fun DateArchiveScreen(onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             releasedTreeUris = OrganizeHelper.releasePersistedTreePermissions(context)
-                            pickDir.launch(OrganizeHelper.galleryTreeInitialUri(context))
+                            pickDir.launch(OrganizeHelper.galleryTreePickerIntent(context))
                         }) {
                             Text(if (useGallery) "选择其他位置" else "更换目录")
                         }

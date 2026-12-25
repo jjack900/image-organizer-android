@@ -8,6 +8,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.example.imageorganizer.model.ImageItem
@@ -145,49 +146,40 @@ object OrganizeHelper {
     }
 
     /**
-     * SAF 目录选择器的初始位置：手机系统相册（Pictures）。
-     * 用 ACTION_OPEN_DOCUMENT_TREE 的 EXTRA_INITIAL_URI 传入，避免文件选择器
-     * 默认落在 Documents；找不到 Pictures 时退回 DCIM，再退回空（系统默认）。
+     * 构造初始定位到手机系统相册（Pictures）的 SAF 目录选择器 Intent。
+     *
+     * Android 10+ 必须从 StorageManager.getPrimaryStorageVolume()
+     * .createOpenDocumentTreeIntent() 拿到系统给的 INITIAL_URI（tree/.../root/primary），
+     * 再把 /root/ 换成 /document/ 并追加 %3APictures；直接自己拼
+     * buildDocumentUri("...", "primary:Pictures") 在 Android 11+ 上会被
+     * DocumentsUI 忽略，仍跳到上次缓存的 Documents。
      */
-    fun galleryTreeInitialUri(context: Context): Uri? {
-        val authority = "com.android.externalstorage.documents"
-        return try {
-            val rootsUri = DocumentsContract.buildRootsUri(authority)
-            val rootIds = ArrayList<String>()
-            context.contentResolver.query(rootsUri, null, null, null, null)?.use { c ->
-                val col = c.getColumnIndex(DocumentsContract.Root.COLUMN_ROOT_ID)
-                while (c.moveToNext()) {
-                    if (col >= 0) c.getString(col)?.let { rootIds.add(it) }
+    fun galleryTreePickerIntent(context: Context): Intent {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+            val base = sm?.primaryStorageVolume?.createOpenDocumentTreeIntent()
+            val rootUri = base?.let { intent ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(DocumentsContract.EXTRA_INITIAL_URI)
                 }
             }
-            if (rootIds.isEmpty()) rootIds.add("primary")
-            for (rootId in rootIds) {
-                val childrenUri = DocumentsContract.buildChildDocumentsUri(authority, rootId)
-                val found = HashMap<String, String>()
-                context.contentResolver.query(
-                    childrenUri,
-                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                        DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-                    null, null, null
-                )?.use { c ->
-                    val idCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val nameCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    while (c.moveToNext()) {
-                        if (idCol >= 0 && nameCol >= 0) {
-                            c.getString(nameCol)?.let { name -> found[name] = c.getString(idCol) }
-                        }
-                    }
-                }
-                for (dirName in arrayOf(Environment.DIRECTORY_PICTURES, Environment.DIRECTORY_DCIM)) {
-                    val docId = found[dirName]
-                    if (docId != null) {
-                        return DocumentsContract.buildDocumentUri(authority, docId)
-                    }
-                }
+            if (base != null && rootUri != null) {
+                val initial = rootUri.toString()
+                    .replace("/root/", "/document/") + "%3A" + Environment.DIRECTORY_PICTURES
+                return base.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(initial))
             }
-            DocumentsContract.buildDocumentUri(authority, "primary:Pictures")
-        } catch (_: Exception) {
-            null
+        }
+        return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            putExtra(
+                DocumentsContract.EXTRA_INITIAL_URI,
+                DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents",
+                    "primary:${Environment.DIRECTORY_PICTURES}"
+                )
+            )
         }
     }
 
