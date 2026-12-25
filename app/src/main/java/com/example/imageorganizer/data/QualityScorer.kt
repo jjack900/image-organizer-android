@@ -143,7 +143,7 @@ object QualityScorer {
      * 组内相对评分：只评分前 [MAX_PER_GROUP] 张，防止异常巨大的同大小组一次性解码过多。
      * 分数差距很小或整组都很差时会标记出来，避免强行推荐。
      */
-    fun evaluateGroup(context: Context, key: String, items: List<ImageItem>, cache: Map<Long, RawMetrics>): GroupQuality {
+    fun evaluateGroup(context: Context, key: String, items: List<ImageItem>, cache: MutableMap<Long, RawMetrics>): GroupQuality {
         val subset = items.take(MAX_PER_GROUP)
         val rawList = ArrayList<Pair<ImageItem, RawMetrics>>(subset.size)
         for (item in subset) {
@@ -157,15 +157,15 @@ object QualityScorer {
         val maxMp = rawList.maxOf { it.second.megapixels }.coerceAtLeast(0.01f)
         val maxBpp = rawList.maxOf { it.second.bitsPerPixel }.coerceAtLeast(0.01f)
         val avgScore = rawList.map { (_, m) ->
-            0.36 * m.sharpness + 0.20 * m.exposure + 0.14 * m.contrast + 0.10 * m.color +
-                0.20 * (0.45 * (m.megapixels / maxMp) * 100f + 0.55 * (m.bitsPerPixel / maxBpp) * 100f)
+            0.36f * m.sharpness + 0.20f * m.exposure + 0.14f * m.contrast + 0.10f * m.color +
+                0.20f * (0.45f * (m.megapixels / maxMp) * 100f + 0.55f * (m.bitsPerPixel / maxBpp) * 100f)
         }.average()
 
         val scored = rawList.map { (item, m) ->
-            val detail = (0.45 * (m.megapixels / maxMp) * 100f + 0.55 * (m.bitsPerPixel / maxBpp) * 100f)
+            val detail = (0.45f * (m.megapixels / maxMp) * 100f + 0.55f * (m.bitsPerPixel / maxBpp) * 100f)
                 .coerceIn(0f, 100f)
-            val total = (0.36 * m.sharpness + 0.20 * m.exposure + 0.14 * m.contrast +
-                0.10 * m.color + 0.20 * detail).roundToInt().coerceIn(0, 100)
+            val total = (0.36f * m.sharpness + 0.20f * m.exposure + 0.14f * m.contrast +
+                0.10f * m.color + 0.20f * detail).roundToInt().coerceIn(0, 100)
             ScoredImage(
                 item = item,
                 score = total,
