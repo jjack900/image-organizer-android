@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.rememberAsyncImagePainter
+import com.example.imageorganizer.data.AestheticEngine
 import com.example.imageorganizer.data.ClassGroup
 import com.example.imageorganizer.data.ClassifyEngine
 import com.example.imageorganizer.data.Classification
@@ -77,6 +80,7 @@ import com.example.imageorganizer.data.DeleteRecords
 import com.example.imageorganizer.data.ImageRepository
 import com.example.imageorganizer.data.OcrTextCache
 import com.example.imageorganizer.data.OrganizeHelper
+import com.example.imageorganizer.data.QualityScorer
 import com.example.imageorganizer.data.RecycleBin
 import com.example.imageorganizer.model.ImageItem
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +119,11 @@ fun ClassifyScreen(onBack: () -> Unit) {
     var lastOutcome by remember { mutableStateOf<OrganizeHelper.Result?>(null) }
     var moveTargets by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
     var saveCategory by remember { mutableStateOf("") }
+    // 出行片段的 AI 美学评分（离线 NIMA 模型），手动点按钮才运行，按指纹缓存。
+    var aestheticScores by remember { mutableStateOf<Map<Long, Float>>(emptyMap()) }
+    var aestheticRunning by remember { mutableStateOf(false) }
+    var aestheticProgress by remember { mutableStateOf(0 to 0) }
+    var aestheticError by remember { mutableStateOf("") }
 
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -150,6 +159,10 @@ fun ClassifyScreen(onBack: () -> Unit) {
         allImages.addAll(loaded)
         ocrMap = withContext(Dispatchers.IO) { OcrTextCache.snapshot(context) }
         segNames = withContext(Dispatchers.IO) { ClassifyEngine.loadSegmentNames(context) }
+        val cachedAes = withContext(Dispatchers.IO) { AestheticEngine.loadCache(context) }
+        aestheticScores = loaded.mapNotNull { item ->
+            cachedAes[QualityScorer.fingerprintOf(item)]?.let { item.id to it }
+        }.toMap()
     }
 
     val snapshot = allImages.toList()
@@ -169,6 +182,36 @@ fun ClassifyScreen(onBack: () -> Unit) {
     LaunchedEffect(groups) {
         val visible = groups.flatMap { it.items }.map { it.id }.toSet()
         selected.removeAll { it !in visible }
+    }
+
+    /** 手动触发出行片段的离线 AI 美学评分；仅显示小分数，不改变勾选状态。 */
+    fun runAestheticScoring() {
+        if (aestheticRunning || view != 3) return
+        val targets = groups.flatMap { it.items.take(AestheticEngine.maxItemsPerSegment()) }
+        if (targets.isEmpty()) return
+        aestheticRunning = true
+        aestheticError = ""
+        scope.launch {
+            val cache = withContext(Dispatchers.IO) { AestheticEngine.loadCache(context) }
+            val pending = ArrayList<ImageItem>()
+            for (item in targets) {
+                val cached = cache[QualityScorer.fingerprintOf(item)]
+                if (cached != null) aestheticScores = aestheticScores + (item.id to cached)
+                else pending.add(item)
+            }
+            aestheticProgress = 0 to pending.size
+            for (item in pending) {
+                val score = withContext(Dispatchers.IO) { AestheticEngine.score(context, item) }
+                if (score != null) {
+                    cache[QualityScorer.fingerprintOf(item)] = score
+                    aestheticScores = aestheticScores + (item.id to score)
+                }
+                aestheticProgress = aestheticProgress.copy(first = aestheticProgress.first + 1)
+            }
+            AestheticEngine.lastError()?.let { aestheticError = it }
+            withContext(Dispatchers.IO) { AestheticEngine.saveCache(context, cache) }
+            aestheticRunning = false
+        }
     }
 
     fun finalizeCopy() {
@@ -345,12 +388,53 @@ fun ClassifyScreen(onBack: () -> Unit) {
                     0 -> "沿用手机系统相册目录分组；每张显示分类依据，勾选后归档"
                     1 -> "仅对证照/票据/截图/工作文件给出建议，信号不足归未分类"
                     2 -> "集中复核证照与票据，适合单独备份或归类"
-                    else -> "连续日期内同相册图片自动成组，可整组命名"
+                    else -> "连续日期内同相册图片自动成组，可整组命名；点「AI 美学评分」在照片旁标小分数"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
+            if (view == 3) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = ::runAestheticScoring,
+                        enabled = !aestheticRunning,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text(if (aestheticRunning) "评分中…" else "AI 美学评分")
+                    }
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        when {
+                            aestheticError.isNotBlank() -> "评分不可用：$aestheticError"
+                            aestheticRunning && aestheticProgress.second > 0 ->
+                                "离线分析中 ${aestheticProgress.first}/${aestheticProgress.second}"
+                            aestheticScores.isNotEmpty() -> "照片旁显示 1–10 分，仅供旅行筛选参考"
+                            else -> "点按钮离线评分，仅在照片旁标注小分数"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (aestheticRunning && aestheticProgress.second > 0) {
+                    LinearProgressIndicator(
+                        progress = { aestheticProgress.first.toFloat() / aestheticProgress.second },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -362,10 +446,12 @@ fun ClassifyScreen(onBack: () -> Unit) {
                     ClassGroupCard(
                         group = group,
                         classifications = classifications,
+                        aestheticScores = aestheticScores,
                         selectedIds = selected.toSet(),
                         expanded = group.key in expandedKeys,
                         limit = shownLimits[group.key] ?: 60,
                         canRename = view == 3,
+                        aestheticScores = aestheticScores,
                         onToggleExpand = {
                             expandedKeys = if (group.key in expandedKeys) expandedKeys - group.key
                             else expandedKeys + group.key
@@ -510,6 +596,7 @@ fun ClassifyScreen(onBack: () -> Unit) {
 private fun ClassGroupCard(
     group: ClassGroup,
     classifications: Map<Long, Classification>,
+    aestheticScores: Map<Long, Float>,
     selectedIds: Set<Long>,
     expanded: Boolean,
     limit: Int,
@@ -573,6 +660,7 @@ private fun ClassGroupCard(
                                 ClassifyThumb(
                                     item = item,
                                     reason = classifications[item.id]?.reason.orEmpty(),
+                                    aestheticScore = aestheticScores[item.id],
                                     checked = item.id in selectedIds,
                                     onToggle = { onSelectOne(item.id) },
                                     onView = { onView(idx) }
@@ -599,6 +687,7 @@ private fun ClassGroupCard(
 private fun ClassifyThumb(
     item: ImageItem,
     reason: String,
+    aestheticScore: Float?,
     checked: Boolean,
     onToggle: () -> Unit,
     onView: () -> Unit
@@ -629,6 +718,22 @@ private fun ClassifyThumb(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                }
+            }
+            if (aestheticScore != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        AestheticEngine.displayScore(aestheticScore),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
             Box(
