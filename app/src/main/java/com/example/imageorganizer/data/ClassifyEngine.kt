@@ -190,6 +190,22 @@ object ClassifyEngine {
         )
     }
 
+    /** 视图五：自建相册（含空相册），按相册目录名匹配图片。 */
+    fun groupsByCustomAlbums(
+        images: List<ImageItem>,
+        names: Set<String>
+    ): List<ClassGroup> {
+        return names.sorted().map { name ->
+            val list = images.filter { it.bucket == name }
+            ClassGroup(
+                "custom:$name",
+                name,
+                if (list.isEmpty()) "空相册 · 可勾选图片后归档" else "共 ${list.size} 张 · 自建相册",
+                list
+            )
+        }
+    }
+
     private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
     private val titleFmt = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
 

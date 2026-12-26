@@ -75,6 +75,7 @@ import com.example.imageorganizer.data.AestheticEngine
 import com.example.imageorganizer.data.ClassGroup
 import com.example.imageorganizer.data.ClassifyEngine
 import com.example.imageorganizer.data.Classification
+import com.example.imageorganizer.data.CustomAlbums
 import com.example.imageorganizer.data.DeleteRecord
 import com.example.imageorganizer.data.DeleteRecords
 import com.example.imageorganizer.data.ImageRepository
@@ -109,6 +110,10 @@ fun ClassifyScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var albumDialog by remember { mutableStateOf(false) }
+    var albumInput by remember { mutableStateOf("") }
+    var customAlbums by remember { mutableStateOf<Set<String>>(emptySet()) }
     var saveMode by remember { mutableStateOf(0) } // 0=复制, 1=移动
     var targetCategory by remember { mutableStateOf("") }
     var categoryDialog by remember { mutableStateOf(false) }
@@ -167,12 +172,15 @@ fun ClassifyScreen(onBack: () -> Unit) {
         aestheticScores = loaded.mapNotNull { item ->
             cachedAes[QualityScorer.fingerprintOf(item)]?.let { item.id to it }
         }.toMap()
+        customAlbums = withContext(Dispatchers.IO) {
+            CustomAlbums.all(context) + CustomAlbums.discovered(context)
+        }
     }
 
     val snapshot = allImages.toList()
 
     // 分组与分类在 IO 协程计算：8000 张图时避免主线程大计算（ANR/闪退）。
-    LaunchedEffect(snapshot, ocrMap, overrides, segNames, view) {
+    LaunchedEffect(snapshot, ocrMap, overrides, segNames, view, customAlbums) {
         withContext(Dispatchers.IO) {
             classifications = snapshot.associate {
                 it.id to ClassifyEngine.classify(it, ocrMap[it.id].orEmpty())
@@ -181,7 +189,8 @@ fun ClassifyScreen(onBack: () -> Unit) {
                 0 -> ClassifyEngine.groupsByBucket(snapshot, classifications)
                 1 -> ClassifyEngine.groupsByCategory(snapshot, classifications)
                 2 -> ClassifyEngine.groupsForDocuments(snapshot, classifications)
-                else -> ClassifyEngine.tripSegments(snapshot, segNames)
+                3 -> ClassifyEngine.tripSegments(snapshot, segNames)
+                else -> ClassifyEngine.groupsByCustomAlbums(snapshot, customAlbums)
             }
             truncated = if (view == 3) ClassifyEngine.truncatedSegmentCount(snapshot) else 0
         }
@@ -307,6 +316,39 @@ fun ClassifyScreen(onBack: () -> Unit) {
         }
     }
 
+    /** 底部「删除」按钮：勾选图片移入 App 回收站，可恢复。 */
+    fun runDeleteSelected() {
+        val targets = snapshot.filter { it.id in selected }
+        val count = targets.size
+        val ids = targets.map { it.id }.toSet()
+        if (count == 0 || busy) return
+        confirmDelete = false
+        allImages.removeAll { it.id in ids }
+        selected.clear()
+        Toast.makeText(context, "已移入回收站 $count 张", Toast.LENGTH_SHORT).show()
+        scope.launch(Dispatchers.IO) {
+            val done = RecycleBin.recycleBatch(
+                context, targets,
+                if (count > 20) onProgress@{ d, t ->
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "备份中 $d/$t…", Toast.LENGTH_SHORT).show()
+                    }
+                } else null
+            )
+            if (done < count) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "有 ${count - done} 张备份失败，已恢复到列表", Toast.LENGTH_SHORT).show()
+                    val excluded = withContext(Dispatchers.IO) { RecycleBin.allUriStrings(context) }
+                    val loaded = withContext(Dispatchers.IO) {
+                        ImageRepository.loadImages(context).filterNot { it.uri.toString() in excluded }
+                    }
+                    allImages.clear()
+                    allImages.addAll(loaded)
+                }
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -360,12 +402,19 @@ fun ClassifyScreen(onBack: () -> Unit) {
                     )
                     Button(
                         onClick = { saveMode = 0; confirm = true },
-                        enabled = selected.isNotEmpty() && !busy
+                        enabled = selected.isNotEmpty() && !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) { Text("复制") }
                     OutlinedButton(
                         onClick = { saveMode = 1; confirm = true },
-                        enabled = selected.isNotEmpty() && !busy
+                        enabled = selected.isNotEmpty() && !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) { Text("移动") }
+                    OutlinedButton(
+                        onClick = { confirmDelete = true },
+                        enabled = selected.isNotEmpty() && !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) { Text("删除") }
                 }
                 Text(
                     "已选 ${selected.size} 张 · 落点 Pictures/相册分类/${targetCategory.ifBlank { "未分类" }}；移动会弹系统确认删除原图",
@@ -379,10 +428,11 @@ fun ClassifyScreen(onBack: () -> Unit) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val tabs = listOf("按相册", "类别建议", "卡证票据", "出行片段")
+                val tabs = listOf("按相册", "类别建议", "卡证票据", "出行片段", "自定义相册")
                 tabs.forEachIndexed { i, label ->
                     FilterChip(
                         selected = view == i,
@@ -396,12 +446,33 @@ fun ClassifyScreen(onBack: () -> Unit) {
                     0 -> "沿用手机系统相册目录分组；每张显示分类依据，勾选后归档"
                     1 -> "仅对证照/票据/截图/工作文件给出建议，信号不足归未分类"
                     2 -> "集中复核证照与票据，适合单独备份或归类"
-                    else -> "连续日期内同相册图片自动成组，可整组命名；点「AI 美学评分」在照片旁标小分数"
+                    3 -> "连续日期内同相册图片自动成组，可整组命名；点「AI 美学评分」在照片旁标小分数"
+                    else -> "自建相册保存在 Pictures/相册分类/；可新建相册、设为归档目标，勾选后复制或移动进去"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
+            if (view == 4) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { albumInput = ""; albumDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) { Text("＋ 新建相册") }
+                    Text(
+                        "共 ${customAlbums.size} 个自建相册 · 点卡片「设为目标」后勾选归档",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
             if (view == 3) {
                 Row(
                     modifier = Modifier
@@ -468,6 +539,7 @@ fun ClassifyScreen(onBack: () -> Unit) {
                         expanded = group.key in expandedKeys,
                         limit = shownLimits[group.key] ?: 60,
                         canRename = view == 3,
+                        onSetTarget = if (view == 4) ({ targetCategory = group.title }) else null,
                         onToggleExpand = {
                             expandedKeys = if (group.key in expandedKeys) expandedKeys - group.key
                             else expandedKeys + group.key
@@ -587,6 +659,58 @@ fun ClassifyScreen(onBack: () -> Unit) {
         )
     }
 
+    if (albumDialog) {
+        AlertDialog(
+            onDismissRequest = { albumDialog = false },
+            title = { Text("新建自定义相册") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = albumInput,
+                        onValueChange = { albumInput = it },
+                        label = { Text("相册名称") },
+                        placeholder = { Text("如：旅游、宝宝、证件") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "新建后会自动设为底部归档目标；复制/移动的图片会存到 Pictures/相册分类/<相册名>",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val safe = CustomAlbums.sanitize(albumInput)
+                    if (safe.isNotEmpty()) {
+                        customAlbums = CustomAlbums.add(context, safe)
+                        targetCategory = safe
+                        message = "已新建相册「$safe」，勾选图片后点复制或移动即可归档"
+                    }
+                    albumDialog = false
+                }) { Text("创建") }
+            },
+            dismissButton = {
+                TextButton(onClick = { albumDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("移入回收站") },
+            text = { Text("将选中的 ${selected.size} 张图片移入 App 回收站？之后可在回收站恢复。") },
+            confirmButton = {
+                TextButton(onClick = { runDeleteSelected() }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
+    }
+
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
@@ -617,6 +741,7 @@ private fun ClassGroupCard(
     expanded: Boolean,
     limit: Int,
     canRename: Boolean,
+    onSetTarget: (() -> Unit)? = null,
     onToggleExpand: () -> Unit,
     onSelectGroup: () -> Unit,
     onSelectOne: (Long) -> Unit,
@@ -657,6 +782,9 @@ private fun ClassGroupCard(
                     IconButton(onClick = onRename, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Filled.Edit, contentDescription = "命名片段", modifier = Modifier.size(18.dp))
                     }
+                }
+                if (onSetTarget != null) {
+                    TextButton(onClick = onSetTarget) { Text("设为目标") }
                 }
                 TextButton(onClick = onSelectGroup) { Text("全选本组") }
                 TextButton(onClick = onToggleExpand) {
