@@ -7,11 +7,11 @@ plugins {
 val buildNumber = (findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
 
 android {
-    namespace = "com.example.imageorganizer"
+    namespace = "com.jack.imageorganizer"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.imageorganizer"
+        applicationId = "com.jack.imageorganizer"
         minSdk = 26
         targetSdk = 35
         versionCode = buildNumber
