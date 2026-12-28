@@ -35,12 +35,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -112,6 +115,7 @@ fun ClassifyScreen(onBack: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var albumDialog by remember { mutableStateOf(false) }
+    var moreExpanded by remember { mutableStateOf(false) }
     var albumInput by remember { mutableStateOf("") }
     var customAlbums by remember { mutableStateOf<Set<String>>(emptySet()) }
     var saveMode by remember { mutableStateOf(0) } // 0=复制, 1=移动
@@ -425,20 +429,59 @@ fun ClassifyScreen(onBack: () -> Unit) {
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            val tabs = listOf("按相册", "类别建议", "卡证票据", "出行片段", "自定义相册")
+            // 固定显示 3 个标签；选到第 4/5 个时占第 3 个槽位，右侧三角形「后面还有」展开全部
+            val visibleIndices = listOf(0, 1, if (view >= 2) view else 2)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val tabs = listOf("按相册", "类别建议", "卡证票据", "出行片段", "自定义相册")
-                tabs.forEachIndexed { i, label ->
+                visibleIndices.forEach { i ->
                     FilterChip(
                         selected = view == i,
                         onClick = { view = i },
-                        label = { Text(label) }
+                        label = { Text(tabs[i], maxLines = 1) }
                     )
+                }
+                Box {
+                    IconButton(
+                        onClick = { moreExpanded = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Filled.ArrowDropDown, contentDescription = "后面还有")
+                    }
+                    DropdownMenu(
+                        expanded = moreExpanded,
+                        onDismissRequest = { moreExpanded = false }
+                    ) {
+                        Text(
+                            "后面还有",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        tabs.forEachIndexed { i, label ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                leadingIcon = {
+                                    if (view == i) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    view = i
+                                    moreExpanded = false
+                                }
+                            )
+                        }
+                    }
                 }
             }
             Text(
